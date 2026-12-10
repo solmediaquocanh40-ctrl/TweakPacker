@@ -28,7 +28,9 @@
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSString *> *doneNotes; // key -> ghi chú đã cài đủ
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSString *> *skippedNotes;
 @property (nonatomic, strong) NSMutableSet<NSString *> *forcedKeys; // ép cài lại file đã xong
-@property (nonatomic, assign) BOOL restoredFromDisk; // đã chọn nhưng thiếu phụ thuộc/xung đột
+@property (nonatomic, assign) BOOL restoredFromDisk;
+@property (nonatomic, assign) BOOL editMode; // chế độ chỉnh sửa: tick mục để xoá khỏi danh sách đã lưu
+@property (nonatomic, strong) NSMutableSet<NSString *> *editSelectedKeys; // đã chọn nhưng thiếu phụ thuộc/xung đột
 - (void)pickTapped;
 - (void)typePathTapped;
 - (void)restoreTapped;
@@ -81,6 +83,7 @@
     self.doneNotes = [NSMutableDictionary dictionary];
     self.skippedNotes = [NSMutableDictionary dictionary];
     self.forcedKeys = [NSMutableSet set];
+    self.editSelectedKeys = [NSMutableSet set];
     [self loadSession];
 }
 
@@ -192,6 +195,56 @@
     self.restoredFromDisk = YES;
     TPLog(@"Khoi phuc dot restore dang do: %lu tweak, %lu da cai du",
           (unsigned long)items.count, (unsigned long)self.doneNotes.count);
+}
+
+// Xoá mục khỏi DANH SÁCH ĐÃ LƯU của TweakPacker — chỉ xoá thủ công, không bao
+// giờ tự xoá sau cài/respring. Không gỡ tweak khỏi máy, không xoá file backup gốc.
+- (void)confirmDeleteKeys:(NSSet<NSString *> *)keys title:(NSString *)title {
+    if (keys.count == 0) return;
+    UIAlertController *confirm = [UIAlertController
+        alertControllerWithTitle:title
+                         message:[NSString stringWithFormat:
+            @"Xoá %lu mục khỏi danh sách restore đã lưu của TweakPacker?\n\n"
+            @"Việc này CHỈ xoá dòng trong danh sách của TweakPacker.\n"
+            @"• KHÔNG gỡ tweak khỏi máy.\n"
+            @"• KHÔNG xoá file backup/.zip gốc.",
+            (unsigned long)keys.count]
+                  preferredStyle:UIAlertControllerStyleAlert];
+    [confirm addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
+    [confirm addAction:[UIAlertAction actionWithTitle:@"Xoá khỏi danh sách"
+                                                style:UIAlertActionStyleDestructive
+                                              handler:^(UIAlertAction *a) {
+        NSMutableArray<TPBackupItem *> *remaining = [NSMutableArray array];
+        for (TPBackupItem *item in self.items) {
+            NSString *key = [self keyForItem:item];
+            if ([keys containsObject:key]) {
+                [self.selectedKeys removeObject:key];
+                [self.doneNotes removeObjectForKey:key];
+                [self.skippedNotes removeObjectForKey:key];
+                [self.forcedKeys removeObject:key];
+                [self.perFileTarget removeObjectForKey:key];
+                [self.perFileWarnings removeObjectForKey:key];
+            } else {
+                [remaining addObject:item];
+            }
+        }
+        self.items = [remaining copy];
+        [self.editSelectedKeys removeAllObjects];
+        if (self.items.count == 0) {
+            [[NSFileManager defaultManager] removeItemAtPath:[self sessionFilePath] error:nil];
+            self.restoredFromDisk = NO;
+            self.tableView.tableHeaderView = nil;
+            self.editMode = NO;
+            [self.tableView reloadData];
+        } else {
+            { [self saveSession]; [self.tableView reloadData]; }
+        }
+        [TPBackupManager recordHistoryAction:@"Xoá mục khỏi danh sách restore" packageID:@""
+                                          ok:YES
+                                      detail:[NSString stringWithFormat:@"%lu mục (chỉ xoá khỏi danh sách, không gỡ tweak, không xoá backup gốc)",
+                                              (unsigned long)keys.count]];
+    }]];
+    [self presentViewController:confirm animated:YES completion:nil];
 }
 
 - (void)endSessionTapped {
@@ -1140,7 +1193,7 @@
             self.problemItems = [problems copy];
             return 2 + (NSInteger)problems.count; // tóm tắt + cảnh báo + hàng vấn đề
         }
-        default: return 4; // convert tất cả + chọn lựa + restore + kết thúc đợt
+        default: return self.editMode ? 4 : 5; // thường: convert/chọn/restore/chỉnh sửa/kết thúc; chỉnh sửa: chọn hết/xoá/xoá đã cài đủ/thoát
     }
 }
 
@@ -1318,8 +1371,10 @@
         }
         cell.detailTextLabel.text = [detail copy];
         cell.accessoryView = [TPSchemeUtil accessoryViewForScheme:item.scheme
-                                                 trailingSymbol:self.doneNotes[key] ? @"✓ Đã cài đủ"
-                                                     : (selected ? @"✓" : @"○")];
+                                                 trailingSymbol:self.editMode
+                                                     ? ([self.editSelectedKeys containsObject:key] ? @"☑ Xoá" : @"☐")
+                                                     : (self.doneNotes[key] ? @"✓ Đã cài đủ"
+                                                        : (selected ? @"✓" : @"○"))];
         return cell;
     }
     if (indexPath.section == 3 && indexPath.row < 2) {
@@ -1384,7 +1439,7 @@ Chạm để mở trong Sileo / thêm nguồn / gỡ gói xung đột",
         cell.accessoryView = [TPSchemeUtil accessoryViewForScheme:item.scheme trailingSymbol:@"›"];
         return cell;
     }
-    if (indexPath.row == 0) {
+    if (indexPath.row == 0 && !self.editMode) {
         NSUInteger mismatched = 0;
         for (TPBackupItem *item in self.items) {
             if ([self itemNeedsConvert:item]) mismatched++;
@@ -1392,6 +1447,29 @@ Chạm để mở trong Sileo / thêm nguồn / gỡ gói xung đột",
         cell.textLabel.text = [NSString stringWithFormat:@"Convert tất cả file chưa đúng dạng (%lu)",
                                (unsigned long)mismatched];
         cell.textLabel.textColor = mismatched > 0 ? [UIColor systemBlueColor] : [UIColor secondaryLabelColor];
+    } else if (self.editMode) {
+        if (indexPath.row == 0) {
+            cell.textLabel.text = [NSString stringWithFormat:@"Chọn tất cả để xoá (đang tick %lu/%lu)",
+                                   (unsigned long)self.editSelectedKeys.count,
+                                   (unsigned long)self.items.count];
+            cell.textLabel.textColor = [UIColor systemBlueColor];
+        } else if (indexPath.row == 1) {
+            cell.textLabel.text = [NSString stringWithFormat:@"Xoá khỏi danh sách (%lu mục đã tick)",
+                                   (unsigned long)self.editSelectedKeys.count];
+            cell.textLabel.textColor = self.editSelectedKeys.count > 0
+                ? [UIColor systemRedColor] : [UIColor secondaryLabelColor];
+        } else if (indexPath.row == 2) {
+            cell.textLabel.text = [NSString stringWithFormat:@"Xoá các mục đã cài đủ (%lu)",
+                                   (unsigned long)self.doneNotes.count];
+            cell.textLabel.textColor = self.doneNotes.count > 0
+                ? [UIColor systemRedColor] : [UIColor secondaryLabelColor];
+        } else {
+            cell.textLabel.text = @"Thoát chỉnh sửa";
+            cell.textLabel.textColor = [UIColor systemBlueColor];
+        }
+        cell.detailTextLabel.text = indexPath.row == 1 || indexPath.row == 2
+            ? @"Chỉ xoá khỏi danh sách của TweakPacker — không gỡ tweak khỏi máy, không xoá file backup gốc."
+            : nil;
     } else if (indexPath.row == 1) {
         cell.textLabel.text = [NSString stringWithFormat:
             @"Chọn tất cả / Bỏ chọn tất cả / theo dạng / chỉ file xanh (đã chọn %lu/%lu)",
@@ -1401,12 +1479,15 @@ Chạm để mở trong Sileo / thêm nguồn / gỡ gói xung đột",
         cell.textLabel.text = [NSString stringWithFormat:@"Restore %lu tweak đã chọn",
                                (unsigned long)self.selectedKeys.count];
         cell.textLabel.textColor = [UIColor systemBlueColor];
+    } else if (indexPath.row == 3) {
+        cell.textLabel.text = @"Chỉnh sửa danh sách (tick mục để xoá)";
+        cell.textLabel.textColor = [UIColor systemBlueColor];
     } else {
         cell.textLabel.text = @"Kết thúc đợt này (xoá bảng đã lưu)";
         cell.textLabel.textColor = [UIColor systemRedColor];
     }
     cell.textLabel.textAlignment = NSTextAlignmentCenter;
-    cell.detailTextLabel.text = nil;
+    if (!self.editMode) cell.detailTextLabel.text = nil;
     return cell;
 }
 
@@ -1443,6 +1524,15 @@ Chạm để mở trong Sileo / thêm nguồn / gỡ gói xung đột",
         if (indexPath.row >= (NSInteger)visible.count) return;
         TPBackupItem *item = visible[(NSUInteger)indexPath.row];
         NSString *tapKey = [self keyForItem:item];
+        if (self.editMode) {
+            if ([self.editSelectedKeys containsObject:tapKey]) {
+                [self.editSelectedKeys removeObject:tapKey];
+            } else {
+                [self.editSelectedKeys addObject:tapKey];
+            }
+            { [self saveSession]; [self.tableView reloadData]; }
+            return;
+        }
         if (self.doneNotes[tapKey]) {
             UIAlertController *sheet = [UIAlertController
                 alertControllerWithTitle:[NSString stringWithFormat:@"%@ — Đã cài đủ", item.displayName]
@@ -1480,6 +1570,29 @@ Chạm để mở trong Sileo / thêm nguồn / gỡ gói xung đột",
         }
         return;
     }
+    if (indexPath.section == 4 && self.editMode) {
+        if (indexPath.row == 0) {
+            BOOL all = self.editSelectedKeys.count == self.items.count;
+            [self.editSelectedKeys removeAllObjects];
+            if (!all) {
+                for (TPBackupItem *item in self.items) {
+                    [self.editSelectedKeys addObject:[self keyForItem:item]];
+                }
+            }
+            { [self saveSession]; [self.tableView reloadData]; }
+        } else if (indexPath.row == 1) {
+            [self confirmDeleteKeys:[self.editSelectedKeys copy]
+                              title:@"Xoá khỏi danh sách?"];
+        } else if (indexPath.row == 2) {
+            [self confirmDeleteKeys:[NSSet setWithArray:self.doneNotes.allKeys]
+                              title:@"Xoá các mục đã cài đủ?"];
+        } else {
+            self.editMode = NO;
+            [self.editSelectedKeys removeAllObjects];
+            { [self saveSession]; [self.tableView reloadData]; }
+        }
+        return;
+    }
     if (indexPath.section == 4 && indexPath.row == 0) {
         [self convertAllMismatched];
         return;
@@ -1493,6 +1606,12 @@ Chạm để mở trong Sileo / thêm nguồn / gỡ gói xung đột",
         return;
     }
     if (indexPath.section == 4 && indexPath.row == 3) {
+        self.editMode = YES;
+        [self.editSelectedKeys removeAllObjects];
+        { [self saveSession]; [self.tableView reloadData]; }
+        return;
+    }
+    if (indexPath.section == 4 && indexPath.row == 4) {
         [self endSessionTapped];
     }
 }

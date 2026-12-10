@@ -43,6 +43,20 @@
                                                                  style:UIBarButtonItemStylePlain
                                                                 target:self action:@selector(typePathTapped)];
     self.navigationItem.rightBarButtonItems = @[pick, typePath];
+    // Khôi phục kết quả kiểm tra lần trước (sống qua respring/tắt app).
+    NSString *savedPath = [[TPBackupManager backupRoot]
+        stringByAppendingPathComponent:@"check-session.json"];
+    NSData *data = [NSData dataWithContentsOfFile:savedPath];
+    NSDictionary *saved = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+    NSString *debPath = saved[@"debPath"];
+    if (debPath.length > 0 &&
+        [[NSFileManager defaultManager] fileExistsAtPath:debPath]) {
+        TPBackupItem *match = nil;
+        for (TPBackupItem *item in [TPBackupManager allItems]) {
+            if ([item.packageID isEqualToString:saved[@"packageID"]]) { match = item; break; }
+        }
+        [self checkDebAtPath:debPath item:match];
+    }
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -58,6 +72,11 @@
 
 - (void)checkDebAtPath:(NSString *)path item:(TPBackupItem *)item {
     self.currentItem = item;
+    NSDictionary *saved = @{ @"debPath": path ?: @"",
+                             @"packageID": item.packageID ?: @"" };
+    NSData *data = [NSJSONSerialization dataWithJSONObject:saved options:0 error:nil];
+    [data writeToFile:[[TPBackupManager backupRoot]
+                       stringByAppendingPathComponent:@"check-session.json"] atomically:YES];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         TPCheckResult *result = [TPCheck checkDebAtPath:path item:item];
         dispatch_async(dispatch_get_main_queue(), ^{

@@ -24,7 +24,11 @@
 @property (nonatomic, strong) UISegmentedControl *modeControl;
 @property (nonatomic, strong) UISwitch *saveConvertedSwitch;
 @property (nonatomic, copy) NSString *sourceDescription;
-@property (nonatomic, copy) NSArray<TPBackupItem *> *problemItems; // đã chọn nhưng thiếu phụ thuộc/xung đột
+@property (nonatomic, copy) NSArray<TPBackupItem *> *problemItems;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSString *> *doneNotes; // key -> ghi chú đã cài đủ
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSString *> *skippedNotes;
+@property (nonatomic, strong) NSMutableSet<NSString *> *forcedKeys; // ép cài lại file đã xong
+@property (nonatomic, assign) BOOL restoredFromDisk; // đã chọn nhưng thiếu phụ thuộc/xung đột
 - (void)pickTapped;
 - (void)typePathTapped;
 - (void)restoreTapped;
@@ -70,20 +74,183 @@
     self.modeControl.selectedSegmentIndex = 0;
     self.saveConvertedSwitch = [[UISwitch alloc] init];
     self.saveConvertedSwitch.on = NO;
+    [self.saveConvertedSwitch addTarget:self action:@selector(saveSessionChanged:)
+                       forControlEvents:UIControlEventValueChanged];
+    [self.modeControl addTarget:self action:@selector(saveSessionChanged:)
+               forControlEvents:UIControlEventValueChanged];
+    self.doneNotes = [NSMutableDictionary dictionary];
+    self.skippedNotes = [NSMutableDictionary dictionary];
+    self.forcedKeys = [NSMutableSet set];
+    [self loadSession];
+}
+
+#pragma mark - Lưu/khôi phục đợt restore (sống qua respring/tắt app/khởi động lại)
+
+- (NSString *)sessionFilePath {
+    return [[TPBackupManager backupRoot] stringByAppendingPathComponent:@"restore-session.json"];
+}
+
+- (NSDictionary *)serializeItem:(TPBackupItem *)item {
+    return @{
+        @"packageID": item.packageID ?: @"", @"displayName": item.displayName ?: @"",
+        @"version": item.version ?: @"", @"author": item.author ?: @"",
+        @"debPath": item.debPath ?: @"", @"scheme": @(item.scheme),
+        @"dependsRaw": item.dependsRaw ?: @"", @"conflictsRaw": item.conflictsRaw ?: @"",
+        @"originSourceName": item.originSourceName ?: @"",
+        @"originSourceURL": item.originSourceURL ?: @"",
+        @"scriptNames": item.scriptNames ?: @[],
+        @"prefsBackups": item.prefsBackups ?: @[], @"dataBackups": item.dataBackups ?: @[],
+        @"fileList": item.fileList ?: @[],
+        @"sessionName": item.sessionName ?: @"", @"sessionRoot": item.sessionRoot ?: @"",
+        @"checkPercent": @(item.checkPercent), @"checkColor": @(item.checkColor),
+        @"convertWarnings": item.convertWarnings ?: @[],
+        @"date": @([item.date timeIntervalSince1970]),
+    };
+}
+
+- (TPBackupItem *)deserializeItem:(NSDictionary *)dict {
+    TPBackupItem *item = [[TPBackupItem alloc] init];
+    item.packageID = dict[@"packageID"] ?: @"";
+    item.displayName = dict[@"displayName"] ?: item.packageID;
+    item.version = dict[@"version"] ?: @"";
+    item.author = dict[@"author"] ?: @"";
+    item.debPath = dict[@"debPath"] ?: @"";
+    item.scheme = (TPScheme)[dict[@"scheme"] integerValue];
+    item.dependsRaw = dict[@"dependsRaw"] ?: @"";
+    item.conflictsRaw = dict[@"conflictsRaw"] ?: @"";
+    item.originSourceName = dict[@"originSourceName"] ?: @"";
+    item.originSourceURL = dict[@"originSourceURL"] ?: @"";
+    item.scriptNames = dict[@"scriptNames"] ?: @[];
+    item.prefsBackups = dict[@"prefsBackups"] ?: @[];
+    item.dataBackups = dict[@"dataBackups"] ?: @[];
+    item.fileList = dict[@"fileList"] ?: @[];
+    item.sessionName = dict[@"sessionName"] ?: @"";
+    item.sessionRoot = dict[@"sessionRoot"] ?: @"";
+    item.checkPercent = dict[@"checkPercent"] ? [dict[@"checkPercent"] integerValue] : -1;
+    item.checkColor = dict[@"checkColor"] ? [dict[@"checkColor"] integerValue] : 1;
+    item.convertWarnings = dict[@"convertWarnings"] ?: @[];
+    item.date = [NSDate dateWithTimeIntervalSince1970:[dict[@"date"] doubleValue]];
+    item.legacy = NO;
+    item.integrityOK = YES;
+    return item;
+}
+
+// Ghi bảng restore xuống đĩa ở MỌI thay đổi trạng thái.
+- (void)saveSessionChanged:(id)sender { [self saveSession]; }
+
+- (void)saveSession {
+    if (self.items.count == 0) return;
+    NSMutableArray<NSDictionary *> *items = [NSMutableArray array];
+    for (TPBackupItem *item in self.items) [items addObject:[self serializeItem:item]];
+    NSDictionary *session = @{
+        @"sourceDescription": self.sourceDescription ?: @"",
+        @"targetScheme": @(self.targetScheme),
+        @"mode": @(self.modeControl.selectedSegmentIndex),
+        @"filter": @(self.filterControl.selectedSegmentIndex),
+        @"saveConverted": @(self.saveConvertedSwitch.on),
+        @"items": items,
+        @"selectedKeys": [self.selectedKeys allObjects],
+        @"perFileTarget": self.perFileTarget ?: @{},
+        @"perFileWarnings": self.perFileWarnings ?: @{},
+        @"doneNotes": self.doneNotes ?: @{},
+        @"skippedNotes": self.skippedNotes ?: @{},
+        @"savedAt": @([[NSDate date] timeIntervalSince1970]),
+    };
+    NSData *data = [NSJSONSerialization dataWithJSONObject:session options:0 error:nil];
+    if (data) {
+        [[NSFileManager defaultManager] createDirectoryAtPath:[TPBackupManager backupRoot]
+                                  withIntermediateDirectories:YES attributes:nil error:nil];
+        [data writeToFile:[self sessionFilePath] atomically:YES];
+    }
+}
+
+- (void)loadSession {
+    NSData *data = [NSData dataWithContentsOfFile:[self sessionFilePath]];
+    if (!data) return;
+    NSDictionary *session = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    if (![session isKindOfClass:[NSDictionary class]]) return;
+    NSMutableArray<TPBackupItem *> *items = [NSMutableArray array];
+    for (NSDictionary *dict in session[@"items"] ?: @[]) {
+        if ([dict isKindOfClass:[NSDictionary class]]) [items addObject:[self deserializeItem:dict]];
+    }
+    if (items.count == 0) return;
+    self.items = [items copy];
+    self.sourceDescription = session[@"sourceDescription"] ?: @"";
+    self.targetScheme = (TPScheme)[session[@"targetScheme"] integerValue];
+    self.modeControl.selectedSegmentIndex = [session[@"mode"] integerValue];
+    self.filterControl.selectedSegmentIndex = [session[@"filter"] integerValue];
+    self.saveConvertedSwitch.on = [session[@"saveConverted"] boolValue];
+    self.selectedKeys = [NSMutableSet setWithArray:session[@"selectedKeys"] ?: @[]];
+    NSMutableDictionary *targets = [NSMutableDictionary dictionary];
+    for (NSString *key in session[@"perFileTarget"] ?: @{}) {
+        targets[key] = @([session[@"perFileTarget"][key] integerValue]);
+    }
+    self.perFileTarget = targets;
+    self.perFileWarnings = [NSMutableDictionary dictionaryWithDictionary:session[@"perFileWarnings"] ?: @{}];
+    self.doneNotes = [NSMutableDictionary dictionaryWithDictionary:session[@"doneNotes"] ?: @{}];
+    self.skippedNotes = [NSMutableDictionary dictionaryWithDictionary:session[@"skippedNotes"] ?: @{}];
+    self.restoredFromDisk = YES;
+    TPLog(@"Khoi phuc dot restore dang do: %lu tweak, %lu da cai du",
+          (unsigned long)items.count, (unsigned long)self.doneNotes.count);
+}
+
+- (void)endSessionTapped {
+    UIAlertController *confirm = [UIAlertController
+        alertControllerWithTitle:@"Kết thúc đợt này?"
+                         message:@"Xoá bảng restore đã lưu (danh sách, lựa chọn, ghi chú). Các tweak đã cài không bị ảnh hưởng; lịch sử vẫn được giữ."
+                  preferredStyle:UIAlertControllerStyleAlert];
+    [confirm addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
+    [confirm addAction:[UIAlertAction actionWithTitle:@"Kết thúc đợt" style:UIAlertActionStyleDestructive
+                                              handler:^(UIAlertAction *a) {
+        [[NSFileManager defaultManager] removeItemAtPath:[self sessionFilePath] error:nil];
+        self.items = @[];
+        [self.selectedKeys removeAllObjects];
+        [self.doneNotes removeAllObjects];
+        [self.skippedNotes removeAllObjects];
+        [self.forcedKeys removeAllObjects];
+        self.restoredFromDisk = NO;
+        self.tableView.tableHeaderView = nil;
+        [TPBackupManager recordHistoryAction:@"Kết thúc đợt restore" packageID:@""
+                                          ok:YES detail:self.sourceDescription ?: @""];
+        { [self saveSession]; [self.tableView reloadData]; }
+    }]];
+    [self presentViewController:confirm animated:YES completion:nil];
 }
 
 - (void)selectAllTapped {
     BOOL allSelected = self.items.count > 0 && self.selectedKeys.count == self.items.count;
     [self.selectedKeys removeAllObjects];
     if (!allSelected) {
-        for (TPBackupItem *item in self.items) [self.selectedKeys addObject:[self keyForItem:item]];
+        for (TPBackupItem *item in self.items) {
+            if (!self.doneNotes[[self keyForItem:item]]) {
+                [self.selectedKeys addObject:[self keyForItem:item]];
+            }
+        }
     }
-    [self.tableView reloadData];
+    { [self saveSession]; [self.tableView reloadData]; }
 }
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     [TPTheme applyToTableView:self.tableView];
+    if (self.restoredFromDisk && self.items.count > 0 && !self.tableView.tableHeaderView) {
+        UILabel *banner = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 52)];
+        banner.numberOfLines = 0;
+        banner.textAlignment = NSTextAlignmentCenter;
+        banner.font = [UIFont boldSystemFontOfSize:13];
+        banner.textColor = [UIColor whiteColor];
+        banner.backgroundColor = [UIColor colorWithRed:0.04 green:0.62 blue:0.35 alpha:1.0];
+        banner.text = [NSString stringWithFormat:
+            @"Đợt restore đang dở từ %@ — %lu đã cài đủ, còn %lu cần xử lý. Chỉ restore phần còn lại.",
+            self.sourceDescription, (unsigned long)self.doneNotes.count,
+            (unsigned long)(self.items.count - self.doneNotes.count)];
+        self.tableView.tableHeaderView = banner;
+    }
+}
+
+- (void)viewWillDisappear:(BOOL)animated {
+    [super viewWillDisappear:animated];
+    [self saveSession];
 }
 
 - (NSString *)keyForItem:(TPBackupItem *)item {
@@ -156,11 +323,16 @@
             self.items = items;
             self.sourceDescription = path.lastPathComponent;
             [self.selectedKeys removeAllObjects];
+            [self.doneNotes removeAllObjects];
+            [self.skippedNotes removeAllObjects];
+            [self.forcedKeys removeAllObjects];
+            self.restoredFromDisk = NO;
+            self.tableView.tableHeaderView = nil;
             [self resetPerFileState];
             for (TPBackupItem *item in items) {
                 [self.selectedKeys addObject:[self keyForItem:item]];
             }
-            [self.tableView reloadData];
+            { [self saveSession]; [self.tableView reloadData]; }
         });
     });
 }
@@ -189,8 +361,8 @@
     }
     if ([lower hasSuffix:@".zip"] || [lower hasSuffix:@".tar.gz"] ||
         [lower hasSuffix:@".tgz"] || [lower hasSuffix:@".tar"]) {
-        NSString *dest = [NSTemporaryDirectory() stringByAppendingPathComponent:
-                          [NSString stringWithFormat:@"tp-import-%@", [[NSUUID UUID] UUIDString]]];
+        NSString *dest = [[[TPBackupManager backupRoot] stringByAppendingPathComponent:@"import-session-files"]
+                          stringByAppendingPathComponent:[[NSUUID UUID] UUIDString]];
         NSString *extractError = nil;
         BOOL ok = NO;
         if ([lower hasSuffix:@".zip"]) {
@@ -237,8 +409,8 @@
     [alert addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
     [alert addAction:[UIAlertAction actionWithTitle:@"Mở" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
         NSString *password = alert.textFields.firstObject.text ?: @"";
-        NSString *dest = [NSTemporaryDirectory() stringByAppendingPathComponent:
-                          [NSString stringWithFormat:@"tp-import-%@", [[NSUUID UUID] UUIDString]]];
+        NSString *dest = [[[TPBackupManager backupRoot] stringByAppendingPathComponent:@"import-session-files"]
+                          stringByAppendingPathComponent:[[NSUUID UUID] UUIDString]];
         NSString *extractError = nil;
         if ([TPArchive unzipAtPath:path toDirectory:dest password:password error:&extractError]) {
             NSArray<TPBackupItem *> *items = [TPBackupManager itemsInDirectory:dest];
@@ -246,9 +418,14 @@
             self.items = items;
             self.sourceDescription = path.lastPathComponent;
             [self.selectedKeys removeAllObjects];
+            [self.doneNotes removeAllObjects];
+            [self.skippedNotes removeAllObjects];
+            [self.forcedKeys removeAllObjects];
+            self.restoredFromDisk = NO;
+            self.tableView.tableHeaderView = nil;
             [self resetPerFileState];
             for (TPBackupItem *item in items) [self.selectedKeys addObject:[self keyForItem:item]];
-            [self.tableView reloadData];
+            { [self saveSession]; [self.tableView reloadData]; }
         } else {
             UIAlertController *fail = [UIAlertController
                 alertControllerWithTitle:@"Không mở được zip"
@@ -305,7 +482,7 @@
 }
 
 - (void)filterChanged {
-    [self.tableView reloadData];
+    { [self saveSession]; [self.tableView reloadData]; }
 }
 
 - (NSArray<TPBackupItem *> *)visibleItems {
@@ -373,7 +550,7 @@
                 self.perFileCheckColor[key] = @(2);
                 self.perFileCheckPercent[key] = @0;
             }
-            [self.tableView reloadData];
+            { [self saveSession]; [self.tableView reloadData]; }
             if (completion) completion();
         });
     });
@@ -389,7 +566,7 @@
     for (TPBackupItem *item in mismatched) {
         [self previewConvertItem:item toScheme:self.targetScheme completion:^{
             remaining--;
-            if (remaining == 0) [self.tableView reloadData];
+            if (remaining == 0) { [self saveSession]; [self.tableView reloadData]; }
         }];
     }
 }
@@ -418,7 +595,7 @@
                                             handler:^(UIAlertAction *action) {
         if (selected) [self.selectedKeys removeObject:key];
         else [self.selectedKeys addObject:key];
-        [self.tableView reloadData];
+        { [self saveSession]; [self.tableView reloadData]; }
     }]];
     [sheet addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
     sheet.popoverPresentationController.sourceView = self.view;
@@ -435,13 +612,17 @@
                          message:nil preferredStyle:UIAlertControllerStyleActionSheet];
     [sheet addAction:[UIAlertAction actionWithTitle:@"Chọn tất cả" style:UIAlertActionStyleDefault
                                             handler:^(UIAlertAction *a) {
-        for (TPBackupItem *item in self.items) [self.selectedKeys addObject:[self keyForItem:item]];
-        [self.tableView reloadData];
+        for (TPBackupItem *item in self.items) {
+            if (!self.doneNotes[[self keyForItem:item]]) {
+                [self.selectedKeys addObject:[self keyForItem:item]];
+            }
+        }
+        { [self saveSession]; [self.tableView reloadData]; }
     }]];
     [sheet addAction:[UIAlertAction actionWithTitle:@"Bỏ chọn tất cả" style:UIAlertActionStyleDefault
                                             handler:^(UIAlertAction *a) {
         [self.selectedKeys removeAllObjects];
-        [self.tableView reloadData];
+        { [self saveSession]; [self.tableView reloadData]; }
     }]];
     for (NSNumber *n in @[@(TPSchemeRootless), @(TPSchemeRoothide), @(TPSchemeRootful)]) {
         TPScheme scheme = (TPScheme)n.integerValue;
@@ -453,7 +634,7 @@
             for (TPBackupItem *item in self.items) {
                 if (item.scheme == scheme) [self.selectedKeys addObject:[self keyForItem:item]];
             }
-            [self.tableView reloadData];
+            { [self saveSession]; [self.tableView reloadData]; }
         }]];
     }
     [sheet addAction:[UIAlertAction actionWithTitle:@"Chỉ chọn file xanh (an toàn)" style:UIAlertActionStyleDefault
@@ -464,7 +645,7 @@
             NSInteger c = color ? color.integerValue : item.checkColor;
             if (c == 0) [self.selectedKeys addObject:[self keyForItem:item]];
         }
-        [self.tableView reloadData];
+        { [self saveSession]; [self.tableView reloadData]; }
     }]];
     [sheet addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
     sheet.popoverPresentationController.sourceView = self.view;
@@ -548,7 +729,7 @@
                                       preferredStyle:UIAlertControllerStyleAlert];
                         [done addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
                         [self presentViewController:done animated:YES completion:nil];
-                        [self.tableView reloadData];
+                        { [self saveSession]; [self.tableView reloadData]; }
                     });
                 });
             }]];
@@ -558,7 +739,7 @@
     [sheet addAction:[UIAlertAction actionWithTitle:@"Bỏ qua tweak này (bỏ chọn)" style:UIAlertActionStyleDefault
                                             handler:^(UIAlertAction *a) {
         [self.selectedKeys removeObject:[self keyForItem:item]];
-        [self.tableView reloadData];
+        { [self saveSession]; [self.tableView reloadData]; }
     }]];
     [sheet addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
     sheet.popoverPresentationController.sourceView = self.view;
@@ -570,7 +751,10 @@
 - (void)restoreTapped {
     NSMutableArray<TPBackupItem *> *targets = [NSMutableArray array];
     for (TPBackupItem *item in self.items) {
-        if ([self.selectedKeys containsObject:[self keyForItem:item]]) [targets addObject:item];
+        NSString *key = [self keyForItem:item];
+        if (![self.selectedKeys containsObject:key]) continue;
+        if (self.doneNotes[key] && ![self.forcedKeys containsObject:key]) continue;
+        [targets addObject:item];
     }
     if (targets.count == 0) return;
     // Kiểm tra trước theo nhóm: sẵn sàng / thiếu phụ thuộc / xung đột / đỏ.
@@ -719,8 +903,11 @@
                 [notes addObject:[NSString stringWithFormat:@"xung đột với %@ (%@)",
                                   c[@"name"], c[@"packageID"]]];
             }
-            [skipped addObject:[NSString stringWithFormat:@"%@ — %@",
-                                item.displayName, [notes componentsJoinedByString:@"; "]]];
+            NSString *skipNote = [NSString stringWithFormat:@"%@ — %@",
+                                  item.displayName, [notes componentsJoinedByString:@"; "]];
+            [skipped addObject:skipNote];
+            self.skippedNotes[key] = skipNote;
+            [self saveSession];
             [self processTargets:targets index:index + 1 done:done skipped:skipped
                         approved:approved hud:hud mode:mode
                    saveConverted:saveConverted failure:nil];
@@ -868,12 +1055,18 @@
                                               item.displayName, errorMessage ?: @"lỗi không rõ"]];
                         return;
                     }
-                    [done addObject:[NSString stringWithFormat:@"%@ %@%@%@",
+                    NSString *doneEntry = [NSString stringWithFormat:@"%@ %@%@%@",
                                      item.displayName, item.version,
                                      converted ? [NSString stringWithFormat:@" (đã convert %@)",
                                                   [TPSchemeUtil nameForScheme:itemTarget]] : @"",
                                      [approved containsObject:key]
-                                         ? @" — ⚠ có cảnh báo, đã xác nhận" : @""]];
+                                         ? @" — ⚠ có cảnh báo, đã xác nhận" : @""];
+                    [done addObject:doneEntry];
+                    self.doneNotes[key] = doneEntry;
+                    [self.skippedNotes removeObjectForKey:key];
+                    [self.selectedKeys removeObject:key];
+                    [self.forcedKeys removeObject:key];
+                    [self saveSession];
                     [self processTargets:targets index:index + 1 done:done skipped:skipped
                                 approved:approved hud:hud mode:mode
                            saveConverted:saveConverted failure:nil];
@@ -947,7 +1140,7 @@
             self.problemItems = [problems copy];
             return 2 + (NSInteger)problems.count; // tóm tắt + cảnh báo + hàng vấn đề
         }
-        default: return 3; // convert tất cả + chọn lựa + restore
+        default: return 4; // convert tất cả + chọn lựa + restore + kết thúc đợt
     }
 }
 
@@ -991,7 +1184,7 @@
     [self.convertedPaths removeAllObjects];
     [self.perFileCheckPercent removeAllObjects];
     [self.perFileCheckColor removeAllObjects];
-    [self.tableView reloadData];
+    { [self saveSession]; [self.tableView reloadData]; }
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -1098,6 +1291,11 @@
         NSString *colorMark = color == 0 ? @"● Xanh" : (color == 2 ? @"● Đỏ" : @"● Vàng");
         cell.textLabel.text = [NSString stringWithFormat:@"%@ %@", item.displayName, item.version];
         NSMutableString *detail = [NSMutableString string];
+        if (self.doneNotes[key]) {
+            [detail appendString:@"✓ Đã cài đủ — đã khoá, không cài lại (chạm để ép cài lại)\n"];
+        } else if (self.skippedNotes[key]) {
+            [detail appendFormat:@"⏭ Đã bỏ qua lần trước: %@\n", self.skippedNotes[key]];
+        }
         if (item.scheme == TPSchemeUnknown && !self.perFileTarget[key]) {
             [detail appendString:@"Chưa rõ dạng — sẽ hỏi khi restore (mặc định bỏ qua)"];
         } else if (!needsConvert) {
@@ -1120,7 +1318,8 @@
         }
         cell.detailTextLabel.text = [detail copy];
         cell.accessoryView = [TPSchemeUtil accessoryViewForScheme:item.scheme
-                                                 trailingSymbol:selected ? @"✓" : @"○"];
+                                                 trailingSymbol:self.doneNotes[key] ? @"✓ Đã cài đủ"
+                                                     : (selected ? @"✓" : @"○")];
         return cell;
     }
     if (indexPath.section == 3 && indexPath.row < 2) {
@@ -1198,10 +1397,13 @@ Chạm để mở trong Sileo / thêm nguồn / gỡ gói xung đột",
             @"Chọn tất cả / Bỏ chọn tất cả / theo dạng / chỉ file xanh (đã chọn %lu/%lu)",
             (unsigned long)self.selectedKeys.count, (unsigned long)self.items.count];
         cell.textLabel.textColor = [UIColor systemBlueColor];
-    } else {
+    } else if (indexPath.row == 2) {
         cell.textLabel.text = [NSString stringWithFormat:@"Restore %lu tweak đã chọn",
                                (unsigned long)self.selectedKeys.count];
         cell.textLabel.textColor = [UIColor systemBlueColor];
+    } else {
+        cell.textLabel.text = @"Kết thúc đợt này (xoá bảng đã lưu)";
+        cell.textLabel.textColor = [UIColor systemRedColor];
     }
     cell.textLabel.textAlignment = NSTextAlignmentCenter;
     cell.detailTextLabel.text = nil;
@@ -1240,6 +1442,25 @@ Chạm để mở trong Sileo / thêm nguồn / gỡ gói xung đột",
         NSArray<TPBackupItem *> *visible = [self visibleItems];
         if (indexPath.row >= (NSInteger)visible.count) return;
         TPBackupItem *item = visible[(NSUInteger)indexPath.row];
+        NSString *tapKey = [self keyForItem:item];
+        if (self.doneNotes[tapKey]) {
+            UIAlertController *sheet = [UIAlertController
+                alertControllerWithTitle:[NSString stringWithFormat:@"%@ — Đã cài đủ", item.displayName]
+                                 message:self.doneNotes[tapKey]
+                          preferredStyle:UIAlertControllerStyleActionSheet];
+            [sheet addAction:[UIAlertAction actionWithTitle:@"Ép cài lại tweak này"
+                                                      style:UIAlertActionStyleDestructive
+                                                    handler:^(UIAlertAction *a) {
+                [self.forcedKeys addObject:tapKey];
+                [self.selectedKeys addObject:tapKey];
+                { [self saveSession]; [self.tableView reloadData]; }
+            }]];
+            [sheet addAction:[UIAlertAction actionWithTitle:@"Giữ nguyên, không cài lại"
+                                                      style:UIAlertActionStyleCancel handler:nil]];
+            sheet.popoverPresentationController.sourceView = [tableView cellForRowAtIndexPath:indexPath];
+            [self presentViewController:sheet animated:YES completion:nil];
+            return;
+        }
         if ([self itemNeedsConvert:item]) {
             [self showPerFileConvertSelector:item];
         } else {
@@ -1269,6 +1490,10 @@ Chạm để mở trong Sileo / thêm nguồn / gỡ gói xung đột",
     }
     if (indexPath.section == 4 && indexPath.row == 2) {
         [self restoreTapped];
+        return;
+    }
+    if (indexPath.section == 4 && indexPath.row == 3) {
+        [self endSessionTapped];
     }
 }
 

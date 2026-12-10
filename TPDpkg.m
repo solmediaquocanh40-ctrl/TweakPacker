@@ -58,8 +58,144 @@
     return p;
 }
 
++ (NSString *)packageCachePath {
+    return @"/var/mobile/Documents/TweakPacker-packages-cache.json";
+}
+
++ (NSDictionary *)serializePackage:(TPPackage *)pkg {
+    return @{
+        @"packageID": pkg.packageID ?: @"", @"displayName": pkg.displayName ?: @"",
+        @"version": pkg.version ?: @"", @"architecture": pkg.architecture ?: @"",
+        @"section": pkg.section ?: @"", @"author": pkg.author ?: @"",
+        @"dependsRaw": pkg.dependsRaw ?: @"", @"conflictsRaw": pkg.conflictsRaw ?: @"",
+        @"shortDescription": pkg.shortDescription ?: @"",
+        @"controlText": pkg.controlText ?: @"", @"listedPaths": pkg.listedPaths ?: @[],
+        @"isTweak": @(pkg.isTweak), @"totalSize": @(pkg.totalSize),
+        @"fileCount": @(pkg.fileCount), @"sizeComputed": @(pkg.sizeComputed),
+    };
+}
+
++ (TPPackage *)deserializePackage:(NSDictionary *)dict {
+    TPPackage *pkg = [[TPPackage alloc] init];
+    pkg.packageID = dict[@"packageID"] ?: @"";
+    pkg.displayName = dict[@"displayName"] ?: pkg.packageID;
+    pkg.version = dict[@"version"] ?: @"";
+    pkg.architecture = dict[@"architecture"] ?: @"";
+    pkg.section = dict[@"section"] ?: @"";
+    pkg.author = dict[@"author"] ?: @"";
+    pkg.dependsRaw = dict[@"dependsRaw"] ?: @"";
+    pkg.conflictsRaw = dict[@"conflictsRaw"] ?: @"";
+    pkg.shortDescription = dict[@"shortDescription"] ?: @"";
+    pkg.controlText = dict[@"controlText"] ?: @"";
+    pkg.listedPaths = dict[@"listedPaths"] ?: @[];
+    pkg.isTweak = [dict[@"isTweak"] boolValue];
+    pkg.totalSize = [dict[@"totalSize"] unsignedLongLongValue];
+    pkg.fileCount = [dict[@"fileCount"] unsignedIntegerValue];
+    pkg.sizeComputed = [dict[@"sizeComputed"] boolValue];
+    return pkg;
+}
+
++ (NSString *)iconCacheDirectory {
+    return @"/var/mobile/Documents/TweakPacker-icon-cache";
+}
+
++ (unsigned long long)startupCacheSizeBytes {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    unsigned long long total = 0;
+    NSDictionary *attrs = [fm attributesOfItemAtPath:[self packageCachePath] error:nil];
+    total += [attrs[NSFileSize] unsignedLongLongValue];
+    for (NSString *file in [fm contentsOfDirectoryAtPath:[self iconCacheDirectory] error:nil] ?: @[]) {
+        NSDictionary *a = [fm attributesOfItemAtPath:
+            [[self iconCacheDirectory] stringByAppendingPathComponent:file] error:nil];
+        total += [a[NSFileSize] unsignedLongLongValue];
+    }
+    return total;
+}
+
++ (void)pruneStartupCacheIfNeeded {
+    const unsigned long long cap = 20ULL * 1024 * 1024;
+    if ([self startupCacheSizeBytes] <= cap) return;
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSMutableArray<NSString *> *files = [NSMutableArray array];
+    for (NSString *file in [fm contentsOfDirectoryAtPath:[self iconCacheDirectory] error:nil] ?: @[]) {
+        [files addObject:[[self iconCacheDirectory] stringByAppendingPathComponent:file]];
+    }
+    [files sortUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
+        NSDate *da = [fm attributesOfItemAtPath:a error:nil][NSFileModificationDate];
+        NSDate *db = [fm attributesOfItemAtPath:b error:nil][NSFileModificationDate];
+        return [da compare:db];
+    }];
+    for (NSString *path in files) {
+        if ([self startupCacheSizeBytes] <= cap) break;
+        [fm removeItemAtPath:path error:nil];
+    }
+    TPLog(@"Cache khoi dong da cat ve %llu byte (tran 20MB)", [self startupCacheSizeBytes]);
+}
+
++ (void)clearStartupCache {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    [fm removeItemAtPath:[self packageCachePath] error:nil];
+    [fm removeItemAtPath:[self iconCacheDirectory] error:nil];
+}
+
++ (void)computeSizeForPackage:(TPPackage *)package {
+    if (package.sizeComputed) return;
+    unsigned long long size = 0;
+    NSUInteger files = 0;
+    for (NSString *listed in package.listedPaths) {
+        NSString *real = [self realPathForListedPath:listed];
+        if (!real) continue;
+        struct stat st;
+        if (lstat([real fileSystemRepresentation], &st) != 0) continue;
+        if (S_ISREG(st.st_mode)) { files++; size += (unsigned long long)st.st_size; }
+        else if (S_ISLNK(st.st_mode)) { files++; }
+    }
+    package.totalSize = size;
+    package.fileCount = files;
+    package.sizeComputed = YES;
+}
+
+// Danh sách gói có cache đĩa + cache bộ nhớ, khoá theo mtime+dung lượng dpkg status.
+// Mở app lần sau: đọc cache, không parse lại, không lstat từng file.
 + (NSArray<TPPackage *> *)installedPackages {
+    NSDate *started = [NSDate date];
     NSString *statusPath = [self absolutePath:@"/Library/dpkg/status"];
+    struct stat st;
+    long long mtime = 0;
+    long long statusSize = 0;
+    if (lstat([statusPath fileSystemRepresentation], &st) == 0) {
+        mtime = (long long)st.st_mtime;
+        statusSize = (long long)st.st_size;
+    }
+    static NSArray<TPPackage *> *memoryCache = nil;
+    static long long memoryMtime = -1;
+    static long long memorySize = -1;
+    @synchronized (self) {
+        if (memoryCache && memoryMtime == mtime && memorySize == statusSize) {
+            return memoryCache;
+        }
+    }
+    // Cache đĩa.
+    NSData *cacheData = [NSData dataWithContentsOfFile:[self packageCachePath]];
+    if (cacheData) {
+        NSDictionary *cache = [NSJSONSerialization JSONObjectWithData:cacheData options:0 error:nil];
+        if ([cache[@"mtime"] longLongValue] == mtime &&
+            [cache[@"statusSize"] longLongValue] == statusSize &&
+            [cache[@"packages"] isKindOfClass:[NSArray class]]) {
+            NSMutableArray<TPPackage *> *packages = [NSMutableArray array];
+            for (NSDictionary *dict in cache[@"packages"]) {
+                [packages addObject:[self deserializePackage:dict]];
+            }
+            @synchronized (self) {
+                memoryCache = [packages copy];
+                memoryMtime = mtime;
+                memorySize = statusSize;
+            }
+            TPLog(@"Mo app: doc danh sach goi tu cache dia %lu goi trong %.0f ms",
+                  (unsigned long)packages.count, -[started timeIntervalSinceNow] * 1000.0);
+            return memoryCache;
+        }
+    }
     NSString *raw = [NSString stringWithContentsOfFile:statusPath encoding:NSUTF8StringEncoding error:nil];
     if (raw.length == 0) {
         TPLog(@"Khong doc duoc file trang thai dpkg: %@", statusPath);
@@ -74,11 +210,22 @@
         return [a.displayName localizedCaseInsensitiveCompare:b.displayName];
     }];
     NSUInteger tweakCount = 0;
-    for (TPPackage *pkg in packages) {
-        if (pkg.isTweak) tweakCount++;
+    for (TPPackage *pkg in packages) if (pkg.isTweak) tweakCount++;
+    NSMutableArray<NSDictionary *> *serialized = [NSMutableArray array];
+    for (TPPackage *pkg in packages) [serialized addObject:[self serializePackage:pkg]];
+    NSDictionary *cache = @{ @"mtime": @(mtime), @"statusSize": @(statusSize),
+                             @"packages": serialized };
+    NSData *data = [NSJSONSerialization dataWithJSONObject:cache options:0 error:nil];
+    [data writeToFile:[self packageCachePath] atomically:YES];
+    @synchronized (self) {
+        memoryCache = [packages copy];
+        memoryMtime = mtime;
+        memorySize = statusSize;
     }
-    TPLog(@"Doc dpkg xong: %lu goi (%lu tweak), tien to jb: '%@'", (unsigned long)packages.count, (unsigned long)tweakCount, [self jbPrefix]);
-    return [packages copy];
+    TPLog(@"Doc dpkg xong: %lu goi (%lu tweak) trong %.0f ms, tien to jb: '%@'",
+          (unsigned long)packages.count, (unsigned long)tweakCount,
+          -[started timeIntervalSinceNow] * 1000.0, [self jbPrefix]);
+    return memoryCache;
 }
 
 + (TPPackage *)packageFromStanza:(NSString *)stanza {
@@ -138,29 +285,19 @@
     pkg.listedPaths = [paths copy];
 
     BOOL tweak = [pkg.section.lowercaseString hasPrefix:@"tweak"];
-    unsigned long long size = 0;
-    NSUInteger files = 0;
     for (NSString *listed in pkg.listedPaths) {
         NSString *lower = listed.lowercaseString;
         if ([lower containsString:@"mobilesubstrate/dynamiclibraries/"] ||
             [lower containsString:@"preferencebundles/"] ||
             [lower containsString:@"preferenceloader/preferences/"]) {
             tweak = YES;
-        }
-        NSString *real = [self realPathForListedPath:listed];
-        if (!real) continue;
-        struct stat st;
-        if (lstat([real fileSystemRepresentation], &st) != 0) continue;
-        if (S_ISREG(st.st_mode)) {
-            files++;
-            size += (unsigned long long)st.st_size;
-        } else if (S_ISLNK(st.st_mode)) {
-            files++;
+            break;
         }
     }
     pkg.isTweak = tweak;
-    pkg.totalSize = size;
-    pkg.fileCount = files;
+    pkg.totalSize = 0;
+    pkg.fileCount = pkg.listedPaths.count;
+    pkg.sizeComputed = NO;
     return pkg;
 }
 

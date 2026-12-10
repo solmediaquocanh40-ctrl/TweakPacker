@@ -52,12 +52,17 @@
     self.navigationItem.searchController = self.searchController;
     self.definesPresentationContext = YES;
 
-    [self rescan];
+    // Quét inject-map lười: chỉ khi tab được mở lần đầu, không lúc khởi động app.
 }
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     [TPTheme applyToTableView:self.tableView];
+    static BOOL didScan = NO;
+    if (!didScan) {
+        didScan = YES;
+        [self rescan];
+    }
 }
 
 - (void)rescan {

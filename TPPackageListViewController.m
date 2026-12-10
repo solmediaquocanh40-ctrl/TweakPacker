@@ -9,6 +9,7 @@
 #import "TPLog.h"
 #import "TPBackupOptionsViewController.h"
 #import "TPScheme.h"
+#import <UserNotifications/UserNotifications.h>
 
 @interface TPPackageListViewController ()
 
@@ -94,12 +95,26 @@
     [self updateSelectionUI];
     TPLog(@"TweakPacker mo len. Tien to jb: '%@'", [TPDpkg jbPrefix]);
 
+    NSDate *launchStart = [NSDate date];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSArray<TPPackage *> *packages = [TPDpkg installedPackages];
         dispatch_async(dispatch_get_main_queue(), ^{
             self.allPackages = packages;
             [self rebuildVisible];
+            TPLog(@"Mo app: danh sach hien sau %.0f ms (%lu goi)",
+                  -[launchStart timeIntervalSinceNow] * 1000.0, (unsigned long)packages.count);
         });
+        // Dung lượng tính lười ở nền, điền dần, không chặn danh sách.
+        NSUInteger done = 0;
+        for (TPPackage *pkg in packages) {
+            [TPDpkg computeSizeForPackage:pkg];
+            done++;
+            if (done % 40 == 0) {
+                dispatch_async(dispatch_get_main_queue(), ^{ [self.tableView reloadData]; });
+            }
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{ [self.tableView reloadData]; });
+        TPLog(@"Mo app: tinh dung luong nen xong %lu goi", (unsigned long)packages.count);
     });
 }
 
@@ -281,6 +296,13 @@
 - (UIImage *)thumbnailForPackage:(TPPackage *)package {
     UIImage *cached = [self.iconCache objectForKey:package.packageID];
     if (cached) return cached;
+    NSString *iconCachePath = [[@"/var/mobile/Documents/TweakPacker-icon-cache"
+        stringByAppendingPathComponent:package.packageID] stringByAppendingPathExtension:@"png"];
+    UIImage *diskCached = [UIImage imageWithContentsOfFile:iconCachePath];
+    if (diskCached) {
+        [self.iconCache setObject:diskCached forKey:package.packageID];
+        return diskCached;
+    }
     UIImage *image = nil;
     @try {
         NSString *iconPath = [TPDpkg iconPathForPackage:package];
@@ -298,7 +320,13 @@
     if (!image) {
         image = [[UIImage systemImageNamed:@"puzzlepiece.extension.fill"] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
     }
-    if (image) [self.iconCache setObject:image forKey:package.packageID];
+    if (image) {
+        [self.iconCache setObject:image forKey:package.packageID];
+        [[NSFileManager defaultManager] createDirectoryAtPath:@"/var/mobile/Documents/TweakPacker-icon-cache"
+                                  withIntermediateDirectories:YES attributes:nil error:nil];
+        [UIImagePNGRepresentation(image) writeToFile:iconCachePath atomically:YES];
+        [TPDpkg pruneStartupCacheIfNeeded];
+    }
     return image;
 }
 
@@ -347,6 +375,10 @@
 }
 
 - (void)runBackupWithPackages:(NSArray<TPPackage *> *)targets options:(TPBackupOptions *)options {
+    [UIApplication sharedApplication].idleTimerDisabled = YES;
+    [[UNUserNotificationCenter currentNotificationCenter]
+        requestAuthorizationWithOptions:UNAuthorizationOptionAlert | UNAuthorizationOptionSound
+                      completionHandler:^(BOOL granted, NSError *error) {}];
     TPProgressHUD *hud = [TPProgressHUD showInView:self.view title:@"Đang backup…"];
     [hud updateWithStep:@"Đang chuẩn bị…" fraction:0.0f];
     __block BOOL cancelled = NO;
@@ -398,6 +430,19 @@
 }
 
 - (void)showBackupResultWithItems:(NSArray<TPBackupItem *> *)items failures:(NSArray<NSString *> *)failures sessionName:(NSString *)sessionName {
+    [UIApplication sharedApplication].idleTimerDisabled = NO;
+    {
+        UNMutableNotificationContent *content = [[UNMutableNotificationContent alloc] init];
+        content.title = @"TweakPacker backup xong";
+        content.body = [NSString stringWithFormat:@"Đã backup %lu tweak%@",
+                        (unsigned long)items.count,
+                        failures.count > 0 ? [NSString stringWithFormat:@", %lu lỗi", (unsigned long)failures.count] : @""];
+        content.sound = [UNNotificationSound defaultSound];
+        [[UNUserNotificationCenter currentNotificationCenter]
+            addNotificationRequest:[UNNotificationRequest requestWithIdentifier:@"tweakpacker-backup-done"
+                                                                          content:content trigger:nil]
+             withCompletionHandler:nil];
+    }
     NSMutableString *message = [NSMutableString string];
     if (items.count > 0) {
         [message appendFormat:@"Đã backup %lu tweak vào đợt %@.\n", (unsigned long)items.count, sessionName];

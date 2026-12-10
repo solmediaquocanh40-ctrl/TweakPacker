@@ -5,6 +5,7 @@
 #import "TPLog.h"
 #import "TPHelperClient.h"
 #import "TPScheme.h"
+#import "TPDpkg.h"
 #import <PhotosUI/PhotosUI.h>
 
 @interface TPSettingsViewController () <PHPickerViewControllerDelegate>
@@ -41,7 +42,7 @@
         return rows;
     }
     if (section == 1) return 2;
-    return 4;
+    return 5;
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
@@ -105,11 +106,18 @@
             cell.detailTextLabel.text = [TPHelperClient helperStatusText];
             cell.detailTextLabel.numberOfLines = 0;
             cell.selectionStyle = UITableViewCellSelectionStyleNone;
-        } else {
+        } else if (indexPath.row == 3) {
             cell.textLabel.text = @"Chia sẻ log gỡ lỗi";
             cell.detailTextLabel.text = TPLogFilePath();
             cell.detailTextLabel.numberOfLines = 0;
             cell.textLabel.textColor = [UIColor systemBlueColor];
+        } else {
+            cell.textLabel.text = @"Xoá cache khởi động";
+            cell.detailTextLabel.text = [NSString stringWithFormat:
+                @"Cache danh sách gói + icon: %@ (trần tối đa ~20 MB). Xoá xong lần mở sau app đọc lại từ đầu, không mất backup.",
+                TPSizeString([TPDpkg startupCacheSizeBytes])];
+            cell.detailTextLabel.numberOfLines = 0;
+            cell.textLabel.textColor = [UIColor systemRedColor];
         }
     }
     return cell;
@@ -139,8 +147,22 @@
     } else if (indexPath.section == 1 && indexPath.row == 1) {
         UITableViewCell *cell = [tableView cellForRowAtIndexPath:indexPath];
         [TPOpenFolder presentFromViewController:self path:[TPBackupManager backupRoot] anchorView:cell];
-    } else if (indexPath.section == 2 && indexPath.row == 1) {
+    } else if (indexPath.section == 2 && indexPath.row == 3) {
         [self shareLog];
+    } else if (indexPath.section == 2 && indexPath.row == 4) {
+        UIAlertController *confirm = [UIAlertController
+            alertControllerWithTitle:@"Xoá cache khởi động?"
+                             message:[NSString stringWithFormat:
+                                      @"Cache hiện tại %@. Chỉ xoá cache danh sách gói + icon để mở app nhanh; KHÔNG xoá backup, không gỡ tweak.",
+                                      TPSizeString([TPDpkg startupCacheSizeBytes])]
+                      preferredStyle:UIAlertControllerStyleAlert];
+        [confirm addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
+        [confirm addAction:[UIAlertAction actionWithTitle:@"Xoá cache" style:UIAlertActionStyleDestructive
+                                                  handler:^(UIAlertAction *a) {
+            [TPDpkg clearStartupCache];
+            [self.tableView reloadData];
+        }]];
+        [self presentViewController:confirm animated:YES completion:nil];
     }
 }
 

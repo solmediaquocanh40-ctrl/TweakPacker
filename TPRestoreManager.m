@@ -5,6 +5,7 @@
 #import "TPLog.h"
 #import "TPHelperClient.h"
 #import "TPConvert.h"
+#import <UIKit/UIKit.h>
 #include <sys/stat.h>
 #include <sys/sysctl.h>
 #include <sys/types.h>
@@ -202,6 +203,62 @@ static BOOL TPWriteDataToDestination(NSData *data, NSString *dest, unsigned int 
     return [conflicts copy];
 }
 
+
++ (BOOL)isDangerousSystemPackageID:(NSString *)packageID {
+    static NSSet<NSString *> *dangerous = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        dangerous = [NSSet setWithObjects:
+            @"dpkg", @"apt", @"apt7", @"ellekit", @"mobilesubstrate",
+            @"com.saurik.substrate.safemode", @"preferenceloader",
+            @"org.coolstar.libhooker", @"libhooker", @"substrate",
+            @"cydia", @"sileo", @"org.coolstar.sileo", @"zebra",
+            @"firmware", @"base", @"uikittools", @"coreutils", @"bash",
+            @"com.ex.substitute", @"substitute", @"tweakinject",
+            @"ws.hbang.common", @"libpackageinfo", @"applist", nil];
+    });
+    NSString *lower = packageID.lowercaseString ?: @"";
+    if ([dangerous containsObject:lower]) return YES;
+    for (NSString *prefix in @[@"com.saurik.", @"org.coolstar.", @"ellekit",
+                               @"mobilesubstrate", @"preferenceloader"]) {
+        if ([lower hasPrefix:prefix]) return YES;
+    }
+    return NO;
+}
+
++ (NSString *)firmwareWarningForItem:(TPBackupItem *)item {
+    if (item.dependsRaw.length == 0) return nil;
+    NSString *device = [UIDevice currentDevice].systemVersion ?: @"";
+    for (NSString *part in [item.dependsRaw componentsSeparatedByString:@","]) {
+        NSString *dep = [part stringByTrimmingCharactersInSet:
+                         [NSCharacterSet whitespaceCharacterSet]];
+        if (![dep hasPrefix:@"firmware"]) continue;
+        NSRange open = [dep rangeOfString:@"("];
+        NSRange close = [dep rangeOfString:@")"];
+        if (open.location == NSNotFound || close.location == NSNotFound) continue;
+        NSString *inside = [[dep substringWithRange:
+            NSMakeRange(open.location + 1, close.location - open.location - 1)]
+            stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+        NSArray<NSString *> *bits = [inside componentsSeparatedByString:@" "];
+        if (bits.count < 2) continue;
+        NSString *op = bits[0];
+        NSString *bound = bits[bits.count - 1];
+        int cmp = TPCompareVersions(device, bound);
+        BOOL bad = NO;
+        if ([op isEqualToString:@">="] && cmp < 0) bad = YES;
+        if ([op isEqualToString:@">>"] && cmp <= 0) bad = YES;
+        if ([op isEqualToString:@"<<"] && cmp >= 0) bad = YES;
+        if ([op isEqualToString:@"<="] && cmp > 0) bad = YES;
+        if ([op isEqualToString:@"="] && cmp != 0) bad = YES;
+        if (bad) {
+            return [NSString stringWithFormat:
+                @"Gói yêu cầu firmware %@ %@, máy đang iOS %@ — có thể không tương thích.",
+                op, bound, device];
+        }
+    }
+    return nil;
+}
+
 + (NSArray<NSString *> *)blockingProblemsForItem:(TPBackupItem *)item {
     NSMutableArray<NSString *> *problems = [NSMutableArray array];
     if (![TPDpkg pathExistsAt:item.debPath]) {
@@ -326,6 +383,39 @@ static BOOL TPWriteDataToDestination(NSData *data, NSString *dest, unsigned int 
     // Snapshot prefs hiện tại trước khi cài (kể cả khi bản backup không có prefs).
     if (includePrefs) {
         [self snapshotCurrentPrefsForItem:item];
+    }
+    // Chụp bản ĐANG CÀI trước khi ghi đè/hạ cấp để có đường quay lui trọn gói.
+    {
+        TPPackage *installedPkg = nil;
+        for (TPPackage *pkg in [TPDpkg installedPackages]) {
+            if ([pkg.packageID isEqualToString:item.packageID]) { installedPkg = pkg; break; }
+        }
+        if (installedPkg) {
+            NSDateFormatter *rollbackFmt = [[NSDateFormatter alloc] init];
+            rollbackFmt.dateFormat = @"yyyyMMdd-HHmmss";
+            rollbackFmt.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+            NSString *rollbackDir = [[[TPBackupManager backupRoot]
+                stringByAppendingPathComponent:@"rollback"]
+                stringByAppendingPathComponent:[NSString stringWithFormat:@"Truoc-restore-%@-%@",
+                    item.packageID, [rollbackFmt stringFromDate:[NSDate date]]]];
+            [fm createDirectoryAtPath:rollbackDir withIntermediateDirectories:YES
+                           attributes:nil error:nil];
+            NSString *rollbackError = nil;
+            TPBackupItem *snapshot = [TPBackupManager backupPackage:installedPkg
+                                                        intoSession:rollbackDir
+                                                           progress:nil
+                                                              error:&rollbackError];
+            TPLog(@"Snapshot ban dang cai %@ %@ truoc restore: %@",
+                  item.packageID, installedPkg.version,
+                  snapshot ? rollbackDir : (rollbackError ?: @"loi"));
+            [TPBackupManager recordHistoryAction:@"Snapshot trước restore"
+                                       packageID:item.packageID
+                                              ok:snapshot != nil
+                                          detail:snapshot
+                                              ? [NSString stringWithFormat:@"Bản đang cài %@ đã chụp vào %@",
+                                                 installedPkg.version, rollbackDir]
+                                              : (rollbackError ?: @"Không chụp được bản đang cài")];
+        }
     }
     // Chạy preinst bằng helper root trước khi chép file (như dpkg/Sileo).
     NSMutableDictionary<NSString *, NSString *> *stagedScripts = [NSMutableDictionary dictionary];

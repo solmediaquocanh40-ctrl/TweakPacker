@@ -4,6 +4,7 @@
 #import "TPCheck.h"
 #import "TPConvert.h"
 #import "TPHelperClient.h"
+#import <UserNotifications/UserNotifications.h>
 #import "TPProgressHUD.h"
 #import "TPRestoreManager.h"
 #import "TPTheme.h"
@@ -11,7 +12,7 @@
 #import "TPLog.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
-@interface TPImportViewController () <UIDocumentPickerDelegate>
+@interface TPImportViewController () <UIDocumentPickerDelegate, UISearchResultsUpdating>
 @property (nonatomic, copy) NSArray<TPBackupItem *> *items;
 @property (nonatomic, strong) NSMutableSet<NSString *> *selectedKeys;
 @property (nonatomic, assign) TPScheme targetScheme;
@@ -32,7 +33,9 @@
 @property (nonatomic, assign) BOOL editMode; // chế độ chỉnh sửa: tick mục để xoá khỏi danh sách đã lưu
 @property (nonatomic, strong) NSMutableSet<NSString *> *editSelectedKeys;
 @property (nonatomic, assign) BOOL listExpanded; // danh sách dài: hiện 5 hàng đầu + hàng xổ xuống
-@property (nonatomic, strong) UILabel *stickySummary; // đã chọn nhưng thiếu phụ thuộc/xung đột
+@property (nonatomic, strong) UILabel *stickySummary;
+@property (nonatomic, copy) NSString *searchText;
+@property (nonatomic, assign) NSInteger sortMode; // 0 lỗi trước, 1 tên A-Z, 2 dung lượng, 3 ngày backup // đã chọn nhưng thiếu phụ thuộc/xung đột
 - (void)pickTapped;
 - (void)typePathTapped;
 - (void)restoreTapped;
@@ -64,6 +67,18 @@
     self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc]
         initWithTitle:@"Chọn hết" style:UIBarButtonItemStylePlain
                target:self action:@selector(selectAllTapped)];
+    UIBarButtonItem *help = [[UIBarButtonItem alloc]
+        initWithImage:[UIImage systemImageNamed:@"questionmark.circle"]
+                style:UIBarButtonItemStylePlain target:self action:@selector(helpTapped)];
+    self.navigationItem.rightBarButtonItems = @[pick, typePath, help];
+    UISearchController *search = [[UISearchController alloc] initWithSearchResultsController:nil];
+    search.searchResultsUpdater = self;
+    search.obscuresBackgroundDuringPresentation = NO;
+    search.searchBar.placeholder = @"Tìm tên / package ID";
+    self.navigationItem.searchController = search;
+    self.definesPresentationContext = YES;
+    self.searchText = @"";
+    self.sortMode = 0;
     // Dạng đích mặc định = dạng máy hiện tại; thẻ 2x2 ở đầu danh sách để đổi.
     self.targetScheme = [TPSchemeUtil deviceScheme];
     self.filterControl = [[UISegmentedControl alloc] initWithItems:@[@"Tất cả", @"Rootless", @"Roothide", @"Rootful"]];
@@ -296,6 +311,50 @@
     [self presentViewController:confirm animated:YES completion:nil];
 }
 
+- (void)helpTapped {
+    UIAlertController *alert = [UIAlertController
+        alertControllerWithTitle:@"Ý nghĩa màu và nhãn dạng máy"
+                         message:@"● Xanh: an toàn + đầy đủ, sẵn sàng cài.\n"
+                                 @"● Vàng: cài được nhưng có thiếu/cảnh báo nhẹ — đọc kỹ trước khi cài.\n"
+                                 @"● Đỏ: nguy hiểm/thiếu file lõi/sai dạng — app sẽ dừng hỏi, không tự cài.\n\n"
+                                 @"Nhãn xanh lá ở cuối hàng là dạng máy của file: Rootless (máy jailbreak không root, /var/jb), "
+                                 @"Roothide (jbroot ẩn), Rootful (jailbreak truyền thống). "
+                                 @"File lệch dạng máy sẽ được convert từng file khi restore; file đúng dạng giữ nguyên."
+                  preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Đã hiểu" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)updateSearchResultsForSearchController:(UISearchController *)searchController {
+    self.searchText = searchController.searchBar.text ?: @"";
+    { [self saveSession]; [self.tableView reloadData]; }
+}
+
+// Trùng package nhiều phiên bản: bản mới nhất tự tick, bản cũ bỏ tick + gắn nhãn.
+- (NSDictionary<NSString *, NSString *> *)newestVersionByPackage {
+    NSMutableDictionary<NSString *, NSString *> *newest = [NSMutableDictionary dictionary];
+    for (TPBackupItem *item in self.items) {
+        NSString *current = newest[item.packageID];
+        if (!current || [item.version compare:current options:NSNumericSearch] == NSOrderedDescending) {
+            newest[item.packageID] = item.version;
+        }
+    }
+    return [newest copy];
+}
+
+- (BOOL)isOlderDuplicate:(TPBackupItem *)item {
+    NSString *newest = [self newestVersionByPackage][item.packageID];
+    return newest && ![newest isEqualToString:item.version];
+}
+
+- (void)applyDuplicateSelection {
+    for (TPBackupItem *item in self.items) {
+        if ([self isOlderDuplicate:item]) {
+            [self.selectedKeys removeObject:[self keyForItem:item]];
+        }
+    }
+}
+
 - (void)selectAllTapped {
     BOOL allSelected = self.items.count > 0 && self.selectedKeys.count == self.items.count;
     [self.selectedKeys removeAllObjects];
@@ -399,6 +458,7 @@
             for (TPBackupItem *item in items) {
                 [self.selectedKeys addObject:[self keyForItem:item]];
             }
+            [self applyDuplicateSelection];
             { [self saveSession]; [self.tableView reloadData]; }
         });
     });
@@ -492,6 +552,7 @@
             self.tableView.tableHeaderView = nil;
             [self resetPerFileState];
             for (TPBackupItem *item in items) [self.selectedKeys addObject:[self keyForItem:item]];
+            [self applyDuplicateSelection];
             { [self saveSession]; [self.tableView reloadData]; }
         } else {
             UIAlertController *fail = [UIAlertController
@@ -560,11 +621,35 @@
         case 3: filter = TPSchemeRootful; break;
         default: break;
     }
-    if (filter == TPSchemeUnknown) return self.items;
     NSMutableArray<TPBackupItem *> *visible = [NSMutableArray array];
+    NSString *query = [self.searchText.lowercaseString
+        stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
     for (TPBackupItem *item in self.items) {
-        if (item.scheme == filter) [visible addObject:item];
+        if (filter != TPSchemeUnknown && item.scheme != filter) continue;
+        if (query.length > 0 &&
+            ![item.displayName.lowercaseString containsString:query] &&
+            ![item.packageID.lowercaseString containsString:query]) continue;
+        [visible addObject:item];
     }
+    [visible sortUsingComparator:^NSComparisonResult(TPBackupItem *a, TPBackupItem *b) {
+        switch (self.sortMode) {
+            case 1:
+                return [a.displayName localizedCaseInsensitiveCompare:b.displayName];
+            case 2:
+                if (a.debSize != b.debSize) return a.debSize > b.debSize ? NSOrderedAscending : NSOrderedDescending;
+                return [a.displayName localizedCaseInsensitiveCompare:b.displayName];
+            case 3:
+                return [b.date compare:a.date];
+            default: { // lỗi trước: đỏ > vàng > xanh, rồi tên
+                NSNumber *ca = self.perFileCheckColor[[self keyForItem:a]];
+                NSNumber *cb = self.perFileCheckColor[[self keyForItem:b]];
+                NSInteger colorA = ca ? ca.integerValue : a.checkColor;
+                NSInteger colorB = cb ? cb.integerValue : b.checkColor;
+                if (colorA != colorB) return colorA > colorB ? NSOrderedAscending : NSOrderedDescending;
+                return [a.displayName localizedCaseInsensitiveCompare:b.displayName];
+            }
+        }
+    }];
     return [visible copy];
 }
 
@@ -714,6 +799,18 @@
         }
         { [self saveSession]; [self.tableView reloadData]; }
     }]];
+    NSArray<NSString *> *sortTitles = @[@"Sắp xếp: lỗi/đỏ trước", @"Sắp xếp: tên A-Z",
+                                        @"Sắp xếp: dung lượng lớn trước", @"Sắp xếp: ngày backup mới trước"];
+    for (NSInteger mode = 0; mode < (NSInteger)sortTitles.count; mode++) {
+        NSString *title = mode == self.sortMode
+            ? [sortTitles[(NSUInteger)mode] stringByAppendingString:@" ✓"]
+            : sortTitles[(NSUInteger)mode];
+        [sheet addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault
+                                                handler:^(UIAlertAction *a) {
+            self.sortMode = mode;
+            { [self saveSession]; [self.tableView reloadData]; }
+        }]];
+    }
     [sheet addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
     sheet.popoverPresentationController.sourceView = self.view;
     sheet.popoverPresentationController.sourceRect = CGRectMake(self.view.bounds.size.width / 2.0,
@@ -813,6 +910,35 @@
     sheet.popoverPresentationController.sourceRect = CGRectMake(self.view.bounds.size.width / 2.0,
                                                                 self.view.bounds.size.height / 2.0, 1, 1);
     [self presentViewController:sheet animated:YES completion:nil];
+}
+
+- (void)recheckAllTapped {
+    TPProgressHUD *hud = [TPProgressHUD showInView:self.view title:@"Đang kiểm tra lại toàn bộ…"];
+    NSArray<TPBackupItem *> *items = [self.items copy];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSUInteger green = 0, yellow = 0, red = 0;
+        for (TPBackupItem *item in items) {
+            if (self.doneNotes[[self keyForItem:item]]) continue;
+            TPCheckResult *check = [TPCheck checkDebAtPath:item.debPath item:item];
+            item.checkPercent = check.percent;
+            item.checkColor = check.color;
+            if (check.color == TPCheckColorGreen) green++;
+            else if (check.color == TPCheckColorRed) red++;
+            else yellow++;
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [hud dismiss];
+            { [self saveSession]; [self.tableView reloadData]; }
+            UIAlertController *alert = [UIAlertController
+                alertControllerWithTitle:@"Kiểm tra lại xong"
+                                 message:[NSString stringWithFormat:
+                                          @"● Xanh %lu · ● Vàng %lu · ● Đỏ %lu\nMàu đã cập nhật ngay trên bảng đã lưu. Thiếu phụ thuộc/xung đột cũng đã rà lại.",
+                                          (unsigned long)green, (unsigned long)yellow, (unsigned long)red]
+                          preferredStyle:UIAlertControllerStyleAlert];
+            [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+            [self presentViewController:alert animated:YES completion:nil];
+        });
+    });
 }
 
 - (void)restoreTapped {
@@ -926,6 +1052,10 @@
 // đỏ/cảnh báo hoặc dạng chưa rõ -> snapshot prefs hiện tại + cài + script ->
 // restore prefs -> báo cáo từng file. File gốc/zip gốc không bị sửa.
 - (void)runRestoreWithTargets:(NSArray<TPBackupItem *> *)targets {
+    [UIApplication sharedApplication].idleTimerDisabled = YES; // giữ màn hình sáng khi restore dài
+    [[UNUserNotificationCenter currentNotificationCenter]
+        requestAuthorizationWithOptions:UNAuthorizationOptionAlert | UNAuthorizationOptionSound
+                      completionHandler:^(BOOL granted, NSError *error) {}];
     TPProgressHUD *hud = [TPProgressHUD showInView:self.view title:@"Đang restore…"];
     [self processTargets:targets index:0 done:[NSMutableArray array]
                  skipped:[NSMutableArray array] approved:[NSMutableSet set]
@@ -1074,7 +1204,15 @@
                        saveConverted:saveConverted failure:convertFailure];
                 return;
             }
-            BOOL needsAsk = check && (check.color == TPCheckColorRed || allWarnings.count > 0);
+            NSString *firmwareWarning = [TPRestoreManager firmwareWarningForItem:item];
+            BOOL dangerous = [TPRestoreManager isDangerousSystemPackageID:item.packageID];
+            if (firmwareWarning) [allWarnings addObject:firmwareWarning];
+            if (dangerous) {
+                [allWarnings insertObject:@"⛔ ĐÂY LÀ GÓI HỆ THỐNG NGUY HIỂM (dpkg/ElleKit/Substrate/PreferenceLoader...). Cài sai có thể làm mất jailbreak. Chỉ tiếp tục nếu bạn chắc chắn."
+                                  atIndex:0];
+            }
+            BOOL needsAsk = dangerous || firmwareWarning ||
+                (check && (check.color == TPCheckColorRed || allWarnings.count > 0));
             if (needsAsk && ![approved containsObject:key]) {
                 [hud dismiss];
                 NSMutableString *msg = [NSMutableString stringWithFormat:
@@ -1082,7 +1220,9 @@
                     converted ? @" sau convert" : @""];
                 for (NSString *w in allWarnings) [msg appendFormat:@"\n⚠ %@", w];
                 UIAlertController *ask = [UIAlertController
-                    alertControllerWithTitle:[NSString stringWithFormat:@"Cảnh báo: %@", item.displayName]
+                    alertControllerWithTitle:[TPRestoreManager isDangerousSystemPackageID:item.packageID]
+                        ? [NSString stringWithFormat:@"⛔ Xác nhận gói hệ thống: %@", item.displayName]
+                        : [NSString stringWithFormat:@"Cảnh báo: %@", item.displayName]
                                      message:[msg copy] preferredStyle:UIAlertControllerStyleAlert];
                 [ask addAction:[UIAlertAction actionWithTitle:@"Tiếp tục cài file này"
                                                         style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
@@ -1148,6 +1288,19 @@
                          skipped:(NSArray<NSString *> *)skipped
                          failure:(NSString *)failure hud:(TPProgressHUD *)hud {
     [hud dismiss];
+    [UIApplication sharedApplication].idleTimerDisabled = NO;
+    {
+        UNMutableNotificationContent *content = [[UNMutableNotificationContent alloc] init];
+        content.title = @"TweakPacker restore xong";
+        content.body = [NSString stringWithFormat:@"Đã xong %lu, bỏ qua %lu%@",
+                        (unsigned long)done.count, (unsigned long)skipped.count,
+                        failure ? @", có lỗi — mở app xem báo cáo" : @""];
+        content.sound = [UNNotificationSound defaultSound];
+        UNNotificationRequest *request = [UNNotificationRequest
+            requestWithIdentifier:@"tweakpacker-restore-done" content:content trigger:nil];
+        [[UNUserNotificationCenter currentNotificationCenter]
+            addNotificationRequest:request withCompletionHandler:nil];
+    }
     NSMutableString *message = [NSMutableString string];
     // Báo cáo dài: hiện 5 dòng đầu mỗi nhóm + nút xem tất cả.
     NSMutableString *fullMessage = [NSMutableString string];
@@ -1207,6 +1360,25 @@
             [self presentViewController:all animated:YES completion:nil];
         }]];
     }
+    [alert addAction:[UIAlertAction actionWithTitle:@"Gửi log" style:UIAlertActionStyleDefault
+                                            handler:^(UIAlertAction *action) {
+        NSMutableArray<NSURL *> *files = [NSMutableArray array];
+        NSString *logPath = TPLogFilePath();
+        if ([[NSFileManager defaultManager] fileExistsAtPath:logPath]) {
+            [files addObject:[NSURL fileURLWithPath:logPath]];
+        }
+        NSString *helperLog = @"/var/mobile/Documents/TweakPacker-helper.log";
+        if ([[NSFileManager defaultManager] fileExistsAtPath:helperLog]) {
+            [files addObject:[NSURL fileURLWithPath:helperLog]];
+        }
+        if (files.count == 0) return;
+        UIActivityViewController *share = [[UIActivityViewController alloc]
+            initWithActivityItems:files applicationActivities:nil];
+        share.popoverPresentationController.sourceView = self.view;
+        share.popoverPresentationController.sourceRect = CGRectMake(self.view.bounds.size.width / 2.0,
+                                                                    self.view.bounds.size.height / 2.0, 1, 1);
+        [self presentViewController:share animated:YES completion:nil];
+    }]];
     [alert addAction:[UIAlertAction actionWithTitle:@"Để sau" style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
 }
@@ -1241,7 +1413,7 @@
             self.problemItems = [problems copy];
             return 2 + (NSInteger)problems.count; // tóm tắt + cảnh báo + hàng vấn đề
         }
-        default: return self.editMode ? 4 : 5; // thường: convert/chọn/restore/chỉnh sửa/kết thúc; chỉnh sửa: chọn hết/xoá/xoá đã cài đủ/thoát
+        default: return self.editMode ? 4 : 6; // thường: convert/chọn/restore/chỉnh sửa/kết thúc; chỉnh sửa: chọn hết/xoá/xoá đã cài đủ/thoát
     }
 }
 
@@ -1405,6 +1577,17 @@
         NSString *colorMark = color == 0 ? @"● Xanh" : (color == 2 ? @"● Đỏ" : @"● Vàng");
         cell.textLabel.text = [NSString stringWithFormat:@"%@ %@", item.displayName, item.version];
         NSMutableString *detail = [NSMutableString string];
+        if ([self isOlderDuplicate:item]) {
+            [detail appendFormat:@"Bản cũ hơn (đã có bản %@ mới hơn trong cùng đợt — mặc định không tick)\n",
+             [self newestVersionByPackage][item.packageID]];
+        }
+        if ([TPRestoreManager isDangerousSystemPackageID:item.packageID]) {
+            [detail appendString:@"⛔ GÓI HỆ THỐNG NGUY HIỂM — sẽ hỏi xác nhận riêng trước khi cài/convert\n"];
+        }
+        NSString *firmwareWarning = [TPRestoreManager firmwareWarningForItem:item];
+        if (firmwareWarning) {
+            [detail appendFormat:@"🟡 %@\n", firmwareWarning];
+        }
         if (self.doneNotes[key]) {
             [detail appendString:@"✓ Đã cài đủ — đã khoá, không cài lại (chạm để ép cài lại)\n"];
         } else if (self.skippedNotes[key]) {
@@ -1541,6 +1724,9 @@ Chạm để mở trong Sileo / thêm nguồn / gỡ gói xung đột",
                                (unsigned long)self.selectedKeys.count];
         cell.textLabel.textColor = [UIColor systemBlueColor];
     } else if (indexPath.row == 3) {
+        cell.textLabel.text = @"Kiểm tra lại toàn bộ (sau khi thêm nguồn/cài phụ thuộc)";
+        cell.textLabel.textColor = [UIColor systemBlueColor];
+    } else if (indexPath.row == 4) {
         cell.textLabel.text = @"Chỉnh sửa danh sách (tick mục để xoá)";
         cell.textLabel.textColor = [UIColor systemBlueColor];
     } else {
@@ -1674,12 +1860,16 @@ Chạm để mở trong Sileo / thêm nguồn / gỡ gói xung đột",
         return;
     }
     if (indexPath.section == 4 && indexPath.row == 3) {
+        [self recheckAllTapped];
+        return;
+    }
+    if (indexPath.section == 4 && indexPath.row == 4) {
         self.editMode = YES;
         [self.editSelectedKeys removeAllObjects];
         { [self saveSession]; [self.tableView reloadData]; }
         return;
     }
-    if (indexPath.section == 4 && indexPath.row == 4) {
+    if (indexPath.section == 4 && indexPath.row == 5) {
         [self endSessionTapped];
     }
 }

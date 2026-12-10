@@ -6,11 +6,13 @@
 #import "TPImportViewController.h"
 #import "TPScheme.h"
 
-@interface TPBackupListViewController ()
+@interface TPBackupListViewController () <UISearchResultsUpdating>
 @property (nonatomic, copy) NSArray<NSArray<TPBackupItem *> *> *sections;
 @property (nonatomic, copy) NSArray<TPBackupItem *> *allItems;
 @property (nonatomic, strong) UISegmentedControl *filterControl;
 @property (nonatomic, strong) NSMutableSet<NSNumber *> *expandedSections;
+@property (nonatomic, copy) NSString *searchText;
+@property (nonatomic, assign) NSInteger sortMode; // 0 lỗi trước, 1 tên, 2 dung lượng, 3 ngày
 - (void)reload;
 - (NSString *)headerTitleForSection:(NSInteger)section;
 - (void)openBackupFolder;
@@ -36,6 +38,17 @@
     self.filterControl.selectedSegmentIndex = 0;
     [self.filterControl addTarget:self action:@selector(reload) forControlEvents:UIControlEventValueChanged];
     self.expandedSections = [NSMutableSet set];
+    self.searchText = @"";
+    self.sortMode = 0;
+    UISearchController *search = [[UISearchController alloc] initWithSearchResultsController:nil];
+    search.searchResultsUpdater = self;
+    search.obscuresBackgroundDuringPresentation = NO;
+    search.searchBar.placeholder = @"Tìm tên / package ID trong kho";
+    self.navigationItem.searchController = search;
+    self.definesPresentationContext = YES;
+    self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc]
+        initWithImage:[UIImage systemImageNamed:@"arrow.up.arrow.down"]
+                style:UIBarButtonItemStylePlain target:self action:@selector(sortTapped)];
     [self reload];
 }
 
@@ -43,6 +56,32 @@
     [super viewWillAppear:animated];
     [TPTheme applyToTableView:self.tableView];
     [self reload];
+}
+
+- (void)updateSearchResultsForSearchController:(UISearchController *)searchController {
+    self.searchText = searchController.searchBar.text ?: @"";
+    [self reload];
+}
+
+- (void)sortTapped {
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"Sắp xếp kho backup"
+                                                                   message:nil
+                                                            preferredStyle:UIAlertControllerStyleActionSheet];
+    NSArray<NSString *> *titles = @[@"Lỗi/đỏ trước", @"Tên A-Z", @"Dung lượng lớn trước", @"Ngày backup mới trước"];
+    for (NSInteger mode = 0; mode < (NSInteger)titles.count; mode++) {
+        NSString *title = mode == self.sortMode
+            ? [titles[(NSUInteger)mode] stringByAppendingString:@" ✓"] : titles[(NSUInteger)mode];
+        [sheet addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault
+                                                handler:^(UIAlertAction *a) {
+            self.sortMode = mode;
+            [self reload];
+        }]];
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.sourceView = self.view;
+    sheet.popoverPresentationController.sourceRect = CGRectMake(self.view.bounds.size.width / 2.0,
+                                                                self.view.bounds.size.height / 2.0, 1, 1);
+    [self presentViewController:sheet animated:YES completion:nil];
 }
 
 - (void)openImport {
@@ -64,9 +103,27 @@
         default: break;
     }
     NSMutableArray<TPBackupItem *> *items = [NSMutableArray array];
+    NSString *query = [self.searchText.lowercaseString
+        stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
     for (TPBackupItem *item in all) {
-        if (filter == TPSchemeUnknown || item.scheme == filter) [items addObject:item];
+        if (filter != TPSchemeUnknown && item.scheme != filter) continue;
+        if (query.length > 0 &&
+            ![item.displayName.lowercaseString containsString:query] &&
+            ![item.packageID.lowercaseString containsString:query]) continue;
+        [items addObject:item];
     }
+    [items sortUsingComparator:^NSComparisonResult(TPBackupItem *a, TPBackupItem *b) {
+        switch (self.sortMode) {
+            case 1: return [a.displayName localizedCaseInsensitiveCompare:b.displayName];
+            case 2:
+                if (a.debSize != b.debSize) return a.debSize > b.debSize ? NSOrderedAscending : NSOrderedDescending;
+                return [a.displayName localizedCaseInsensitiveCompare:b.displayName];
+            case 3: return [b.date compare:a.date];
+            default:
+                if (a.checkColor != b.checkColor) return a.checkColor > b.checkColor ? NSOrderedAscending : NSOrderedDescending;
+                return [b.date compare:a.date];
+        }
+    }];
     self.allItems = items;
     // Gom theo khoá đợt, giữ thứ tự xuất hiện đầu tiên (không phụ thuộc các bản cùng đợt có kề nhau hay không).
     NSMutableArray<NSString *> *order = [NSMutableArray array];

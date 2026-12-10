@@ -44,7 +44,10 @@
     UIBarButtonItem *typePath = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"keyboard"]
                                                                  style:UIBarButtonItemStylePlain
                                                                 target:self action:@selector(typePathTapped)];
-    self.navigationItem.rightBarButtonItems = @[pick, typePath];
+    UIBarButtonItem *help = [[UIBarButtonItem alloc]
+        initWithImage:[UIImage systemImageNamed:@"questionmark.circle"]
+                style:UIBarButtonItemStylePlain target:self action:@selector(helpTapped)];
+    self.navigationItem.rightBarButtonItems = @[pick, typePath, help];
     // Khôi phục kết quả kiểm tra lần trước (sống qua respring/tắt app).
     NSString *savedPath = [[TPBackupManager backupRoot]
         stringByAppendingPathComponent:@"check-session.json"];
@@ -87,6 +90,19 @@
             [self.tableView setContentOffset:CGPointZero animated:YES];
         });
     });
+}
+
+- (void)helpTapped {
+    UIAlertController *alert = [UIAlertController
+        alertControllerWithTitle:@"Ý nghĩa màu và nhãn dạng máy"
+                         message:@"● Xanh: an toàn + đầy đủ, sẵn sàng cài.\n"
+                                 @"● Vàng: cài được nhưng có thiếu/cảnh báo nhẹ.\n"
+                                 @"● Đỏ: nguy hiểm/thiếu file lõi/sai dạng — không nên cài, app sẽ dừng hỏi.\n\n"
+                                 @"Nhãn xanh lá cuối hàng: Rootless / Roothide / Rootful là dạng máy của file. "
+                                 @"File lệch dạng sẽ được convert từng file khi restore."
+                  preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Đã hiểu" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
 }
 
 - (void)pickFileTapped {

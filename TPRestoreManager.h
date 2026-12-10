@@ -17,6 +17,10 @@
 + (NSArray<NSString *> *)blockingProblemsForItem:(TPBackupItem *)item;
 // Cảnh báo nên biết trước khi restore tại máy (có script cài đặt, hạ cấp, ghi đè prefs...).
 + (NSArray<NSString *> *)warningsForItem:(TPBackupItem *)item;
+// Gói hệ thống nguy hiểm (dpkg, ElleKit/Substrate, PreferenceLoader...).
++ (BOOL)isDangerousSystemPackageID:(NSString *)packageID;
+// Cảnh báo iOS/firmware từ Depends (firmware >= x / << y) so với iOS máy, nil nếu hợp.
++ (NSString *)firmwareWarningForItem:(TPBackupItem *)item;
 
 // Restore tại máy. Tự sao lưu dpkg status trước khi ghi; ghi status ở bước cuối cùng.
 + (BOOL)restoreInApp:(TPBackupItem *)item

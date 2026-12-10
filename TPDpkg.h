@@ -18,6 +18,7 @@
 @property (nonatomic, assign) BOOL isTweak;
 @property (nonatomic, assign) unsigned long long totalSize;
 @property (nonatomic, assign) NSUInteger fileCount;
+@property (nonatomic, assign) BOOL sizeComputed; // dung lượng tính lười ở nền
 
 @end
 
@@ -27,6 +28,12 @@
 + (NSString *)jbPrefix;
 + (NSString *)dpkgInfoDirectory;
 + (NSArray<TPPackage *> *)installedPackages;
+// Tính dung lượng thật (lstat mọi file) — gọi ở nền/on-demand, không lúc mở app.
++ (void)computeSizeForPackage:(TPPackage *)package;
+// Cache khởi động (danh sách gói + icon), trần cứng ~20MB.
++ (unsigned long long)startupCacheSizeBytes;
++ (void)pruneStartupCacheIfNeeded;
++ (void)clearStartupCache;
 // Kiểm tra tồn tại bằng lstat — thấy cả symlink gãy.
 + (BOOL)pathExistsAt:(NSString *)path;
 // Đường dẫn thật trên đĩa của một dòng trong .list (thử nguyên văn, rồi thử thêm tiền tố jb).

@@ -10,6 +10,7 @@
 @property (nonatomic, copy) NSArray<NSArray<TPBackupItem *> *> *sections;
 @property (nonatomic, copy) NSArray<TPBackupItem *> *allItems;
 @property (nonatomic, strong) UISegmentedControl *filterControl;
+@property (nonatomic, strong) NSMutableSet<NSNumber *> *expandedSections;
 - (void)reload;
 - (NSString *)headerTitleForSection:(NSInteger)section;
 - (void)openBackupFolder;
@@ -34,6 +35,7 @@
     self.filterControl = [[UISegmentedControl alloc] initWithItems:@[@"Tất cả", @"Rootless", @"Roothide", @"Rootful"]];
     self.filterControl.selectedSegmentIndex = 0;
     [self.filterControl addTarget:self action:@selector(reload) forControlEvents:UIControlEventValueChanged];
+    self.expandedSections = [NSMutableSet set];
     [self reload];
 }
 
@@ -120,7 +122,10 @@
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    return (NSInteger)self.sections[(NSUInteger)section].count;
+    NSUInteger count = self.sections[(NSUInteger)section].count;
+    if (count <= 5) return (NSInteger)count;
+    return [self.expandedSections containsObject:@(section)]
+        ? (NSInteger)count + 1 : 6; // 5 hàng + hàng xổ xuống
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
@@ -133,7 +138,24 @@
     if (!cell) {
         cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:reuseID];
     }
-    TPBackupItem *item = self.sections[(NSUInteger)indexPath.section][(NSUInteger)indexPath.row];
+    NSArray<TPBackupItem *> *sectionItems = self.sections[(NSUInteger)indexPath.section];
+    BOOL expanded = [self.expandedSections containsObject:@(indexPath.section)];
+    if (sectionItems.count > 5 &&
+        indexPath.row == (expanded ? (NSInteger)sectionItems.count : 5)) {
+        cell.textLabel.text = expanded
+            ? @"Thu gọn danh sách ▲"
+            : [NSString stringWithFormat:@"Còn %lu tweak nữa ở dưới — bấm để xổ xuống xem ▼",
+               (unsigned long)(sectionItems.count - 5)];
+        cell.textLabel.textColor = [UIColor systemBlueColor];
+        cell.textLabel.textAlignment = NSTextAlignmentCenter;
+        cell.detailTextLabel.text = nil;
+        cell.accessoryView = nil;
+        cell.accessoryType = UITableViewCellAccessoryNone;
+        return cell;
+    }
+    cell.textLabel.textAlignment = NSTextAlignmentLeft;
+    cell.textLabel.textColor = [UIColor labelColor];
+    TPBackupItem *item = sectionItems[(NSUInteger)indexPath.row];
     cell.textLabel.text = item.displayName;
     NSMutableString *detail = [NSMutableString stringWithFormat:@"%@  •  %@", item.version, TPSizeString(item.debSize)];
     [detail appendString:item.hasPrefs ? @"  •  có prefs" : @"  •  thiếu prefs"];
@@ -152,7 +174,16 @@
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    TPBackupItem *item = self.sections[(NSUInteger)indexPath.section][(NSUInteger)indexPath.row];
+    NSArray<TPBackupItem *> *sectionItems = self.sections[(NSUInteger)indexPath.section];
+    BOOL expanded = [self.expandedSections containsObject:@(indexPath.section)];
+    if (sectionItems.count > 5 &&
+        indexPath.row == (expanded ? (NSInteger)sectionItems.count : 5)) {
+        if (expanded) [self.expandedSections removeObject:@(indexPath.section)];
+        else [self.expandedSections addObject:@(indexPath.section)];
+        [tableView reloadData];
+        return;
+    }
+    TPBackupItem *item = sectionItems[(NSUInteger)indexPath.row];
     if (item.archivePath.length > 0) {
         TPImportViewController *vc = [[TPImportViewController alloc] init];
         [self.navigationController pushViewController:vc animated:YES];
@@ -164,7 +195,9 @@
 }
 
 - (UISwipeActionsConfiguration *)tableView:(UITableView *)tableView trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath {
-    TPBackupItem *item = self.sections[(NSUInteger)indexPath.section][(NSUInteger)indexPath.row];
+    NSArray<TPBackupItem *> *sectionItems = self.sections[(NSUInteger)indexPath.section];
+    if (indexPath.row >= (NSInteger)sectionItems.count) return nil;
+    TPBackupItem *item = sectionItems[(NSUInteger)indexPath.row];
     UIContextualAction *delete = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleDestructive title:@"Xoá" handler:^(UIContextualAction *action, UIView *sourceView, void (^completion)(BOOL)) {
         UIAlertController *confirm = [UIAlertController alertControllerWithTitle:@"Xoá bản backup" message:[NSString stringWithFormat:@"Xoá bản backup %@ %@? File .deb và prefs kèm theo sẽ bị xoá hẳn.", item.displayName, item.version] preferredStyle:UIAlertControllerStyleAlert];
         [confirm addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:^(UIAlertAction *a) { completion(NO); }]];

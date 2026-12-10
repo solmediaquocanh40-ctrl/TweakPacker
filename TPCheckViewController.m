@@ -12,7 +12,8 @@
 @property (nonatomic, copy) NSArray<TPBackupItem *> *khoItems;
 @property (nonatomic, assign) BOOL searchCancel;
 @property (nonatomic, strong) TPBackupItem *currentItem;
-@property (nonatomic, copy) NSDictionary *pendingMissing; // file thiếu đang chờ chọn thay thế
+@property (nonatomic, copy) NSDictionary *pendingMissing;
+@property (nonatomic, strong) NSMutableSet<NSNumber *> *expandedSections; // file thiếu đang chờ chọn thay thế
 - (void)pickFileTapped;
 - (void)typePathTapped;
 - (void)exportReportTapped;
@@ -30,6 +31,7 @@
                                                         image:[UIImage systemImageNamed:@"checkmark.shield"]
                                                           tag:2];
         self.khoItems = @[];
+        self.expandedSections = [NSMutableSet set];
     }
     return self;
 }
@@ -305,24 +307,44 @@
     return self.result ? 5 : 1;
 }
 
+- (NSInteger)collapsedRowCount:(NSUInteger)count section:(NSInteger)section {
+    if (count <= 5) return (NSInteger)MAX(count, 1);
+    return [self.expandedSections containsObject:@(section)] ? (NSInteger)count + 1 : 6;
+}
+
+- (BOOL)isExpandFooterRow:(NSIndexPath *)indexPath count:(NSUInteger)count {
+    if (count <= 5) return NO;
+    BOOL expanded = [self.expandedSections containsObject:@(indexPath.section)];
+    return indexPath.row == (expanded ? (NSInteger)count : 5);
+}
+
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    if (!self.result) return (NSInteger)self.khoItems.count;
+    if (!self.result) {
+        NSUInteger count = self.khoItems.count;
+        if (count <= 5) return (NSInteger)count;
+        return [self.expandedSections containsObject:@(0)] ? (NSInteger)count + 1 : 6;
+    }
     switch (section) {
         case 0: return 1;
-        case 1: return (NSInteger)self.result.checklist.count;
-        case 2: return (NSInteger)MAX(self.result.missingFiles.count, 1);
-        case 3: return (NSInteger)MAX(self.result.warnings.count, 1);
+        case 1: return [self collapsedRowCount:self.result.checklist.count section:1];
+        case 2: return [self collapsedRowCount:self.result.missingFiles.count section:2];
+        case 3: return [self collapsedRowCount:self.result.warnings.count section:3];
         default: return 1;
     }
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    if (!self.result) return @"Chọn file .deb trong kho backup, hoặc nút thư mục ở góc phải";
+    if (!self.result) return [NSString stringWithFormat:
+        @"Chọn file .deb trong kho backup (%lu bản), hoặc nút thư mục ở góc phải",
+        (unsigned long)self.khoItems.count];
     switch (section) {
         case 0: return @"Kết quả";
-        case 1: return @"Checklist";
-        case 2: return @"File thiếu";
-        case 3: return @"Cảnh báo";
+        case 1: return [NSString stringWithFormat:@"Checklist (%lu mục)",
+                        (unsigned long)self.result.checklist.count];
+        case 2: return [NSString stringWithFormat:@"File thiếu (%lu)",
+                        (unsigned long)self.result.missingFiles.count];
+        case 3: return [NSString stringWithFormat:@"Cảnh báo (%lu)",
+                        (unsigned long)self.result.warnings.count];
         default: return @"Báo cáo";
     }
 }
@@ -348,6 +370,24 @@
     for (UIView *subview in [cell.contentView.subviews copy]) {
         if (subview.tag == 777) [subview removeFromSuperview];
     }
+    NSUInteger sectionCount = 0;
+    if (!self.result) sectionCount = self.khoItems.count;
+    else if (indexPath.section == 1) sectionCount = self.result.checklist.count;
+    else if (indexPath.section == 2) sectionCount = self.result.missingFiles.count;
+    else if (indexPath.section == 3) sectionCount = self.result.warnings.count;
+    if ([self isExpandFooterRow:indexPath count:sectionCount]) {
+        BOOL expanded = [self.expandedSections containsObject:@(indexPath.section)];
+        cell.textLabel.text = expanded
+            ? @"Thu gọn danh sách ▲"
+            : [NSString stringWithFormat:@"Còn %lu mục nữa ở dưới — bấm để xổ xuống xem ▼",
+               (unsigned long)(sectionCount - 5)];
+        cell.textLabel.textColor = [UIColor systemBlueColor];
+        cell.textLabel.textAlignment = NSTextAlignmentCenter;
+        cell.detailTextLabel.text = nil;
+        return cell;
+    }
+    cell.textLabel.textAlignment = NSTextAlignmentLeft;
+    cell.textLabel.textColor = [UIColor labelColor];
     if (!self.result) {
         TPBackupItem *item = self.khoItems[(NSUInteger)indexPath.row];
         cell.textLabel.text = item.displayName;
@@ -422,6 +462,20 @@
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    NSUInteger sectionCount = 0;
+    if (!self.result) sectionCount = self.khoItems.count;
+    else if (indexPath.section == 1) sectionCount = self.result.checklist.count;
+    else if (indexPath.section == 2) sectionCount = self.result.missingFiles.count;
+    else if (indexPath.section == 3) sectionCount = self.result.warnings.count;
+    if ([self isExpandFooterRow:indexPath count:sectionCount]) {
+        if ([self.expandedSections containsObject:@(indexPath.section)]) {
+            [self.expandedSections removeObject:@(indexPath.section)];
+        } else {
+            [self.expandedSections addObject:@(indexPath.section)];
+        }
+        [tableView reloadData];
+        return;
+    }
     if (!self.result) {
         TPBackupItem *item = self.khoItems[(NSUInteger)indexPath.row];
         if (item.archivePath.length > 0) {
@@ -436,7 +490,7 @@
         [self checkItem:item];
         return;
     }
-    if (indexPath.section == 2 && self.result.missingFiles.count > 0) {
+    if (indexPath.section == 2 && indexPath.row < (NSInteger)self.result.missingFiles.count) {
         NSDictionary *missing = self.result.missingFiles[(NSUInteger)indexPath.row];
         UIAlertController *sheet = [UIAlertController
             alertControllerWithTitle:missing[@"name"]

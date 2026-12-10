@@ -30,7 +30,9 @@
 @property (nonatomic, strong) NSMutableSet<NSString *> *forcedKeys; // ép cài lại file đã xong
 @property (nonatomic, assign) BOOL restoredFromDisk;
 @property (nonatomic, assign) BOOL editMode; // chế độ chỉnh sửa: tick mục để xoá khỏi danh sách đã lưu
-@property (nonatomic, strong) NSMutableSet<NSString *> *editSelectedKeys; // đã chọn nhưng thiếu phụ thuộc/xung đột
+@property (nonatomic, strong) NSMutableSet<NSString *> *editSelectedKeys;
+@property (nonatomic, assign) BOOL listExpanded; // danh sách dài: hiện 5 hàng đầu + hàng xổ xuống
+@property (nonatomic, strong) UILabel *stickySummary; // đã chọn nhưng thiếu phụ thuộc/xung đột
 - (void)pickTapped;
 - (void)typePathTapped;
 - (void)restoreTapped;
@@ -141,7 +143,31 @@
 // Ghi bảng restore xuống đĩa ở MỌI thay đổi trạng thái.
 - (void)saveSessionChanged:(id)sender { [self saveSession]; }
 
+- (void)updateStickySummary {
+    if (self.items.count == 0) {
+        self.tableView.tableHeaderView = nil;
+        self.stickySummary = nil;
+        return;
+    }
+    if (!self.stickySummary) {
+        self.stickySummary = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 52)];
+        self.stickySummary.numberOfLines = 0;
+        self.stickySummary.textAlignment = NSTextAlignmentCenter;
+        self.stickySummary.font = [UIFont boldSystemFontOfSize:13];
+        self.stickySummary.textColor = [UIColor whiteColor];
+        self.stickySummary.backgroundColor = [UIColor colorWithRed:0.04 green:0.62 blue:0.35 alpha:1.0];
+        self.tableView.tableHeaderView = self.stickySummary;
+    }
+    NSUInteger remaining = self.items.count - self.doneNotes.count;
+    self.stickySummary.text = [NSString stringWithFormat:
+        @"%@%lu tweak · đã chọn %lu · đã cài đủ %lu · còn lại %lu",
+        self.restoredFromDisk ? @"Đợt restore đang dở — " : @"",
+        (unsigned long)self.items.count, (unsigned long)self.selectedKeys.count,
+        (unsigned long)self.doneNotes.count, (unsigned long)remaining];
+}
+
 - (void)saveSession {
+    [self updateStickySummary];
     if (self.items.count == 0) return;
     NSMutableArray<NSDictionary *> *items = [NSMutableArray array];
     for (TPBackupItem *item in self.items) [items addObject:[self serializeItem:item]];
@@ -286,19 +312,7 @@
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     [TPTheme applyToTableView:self.tableView];
-    if (self.restoredFromDisk && self.items.count > 0 && !self.tableView.tableHeaderView) {
-        UILabel *banner = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 52)];
-        banner.numberOfLines = 0;
-        banner.textAlignment = NSTextAlignmentCenter;
-        banner.font = [UIFont boldSystemFontOfSize:13];
-        banner.textColor = [UIColor whiteColor];
-        banner.backgroundColor = [UIColor colorWithRed:0.04 green:0.62 blue:0.35 alpha:1.0];
-        banner.text = [NSString stringWithFormat:
-            @"Đợt restore đang dở từ %@ — %lu đã cài đủ, còn %lu cần xử lý. Chỉ restore phần còn lại.",
-            self.sourceDescription, (unsigned long)self.doneNotes.count,
-            (unsigned long)(self.items.count - self.doneNotes.count)];
-        self.tableView.tableHeaderView = banner;
-    }
+    [self updateStickySummary];
 }
 
 - (void)viewWillDisappear:(BOOL)animated {
@@ -1135,14 +1149,29 @@
                          failure:(NSString *)failure hud:(TPProgressHUD *)hud {
     [hud dismiss];
     NSMutableString *message = [NSMutableString string];
+    // Báo cáo dài: hiện 5 dòng đầu mỗi nhóm + nút xem tất cả.
+    NSMutableString *fullMessage = [NSMutableString string];
     if (done.count > 0) {
-        [message appendFormat:@"Đã restore xong %lu tweak:\n%@",
+        NSArray<NSString *> *shown = done.count > 5 ? [done subarrayWithRange:NSMakeRange(0, 5)] : done;
+        [message appendFormat:@"Đã restore xong %lu tweak:\n%@", (unsigned long)done.count,
+         [shown componentsJoinedByString:@"\n"]];
+        if (done.count > 5) {
+            [message appendFormat:@"\n… còn %lu tweak nữa ở dưới — bấm Xem tất cả",
+             (unsigned long)(done.count - 5)];
+        }
+        [fullMessage appendFormat:@"Đã restore xong %lu tweak:\n%@",
          (unsigned long)done.count, [done componentsJoinedByString:@"\n"]];
     }
     if (skipped.count > 0) {
-        [message appendFormat:@"%@Bỏ qua %lu file:\n%@",
-         message.length > 0 ? @"\n\n" : @"", (unsigned long)skipped.count,
-         [skipped componentsJoinedByString:@"\n"]];
+        NSArray<NSString *> *shown = skipped.count > 5 ? [skipped subarrayWithRange:NSMakeRange(0, 5)] : skipped;
+        [message appendFormat:@"%@Bỏ qua %lu file:\n%@", message.length > 0 ? @"\n\n" : @"",
+         (unsigned long)skipped.count, [shown componentsJoinedByString:@"\n"]];
+        if (skipped.count > 5) {
+            [message appendFormat:@"\n… còn %lu file nữa ở dưới — bấm Xem tất cả",
+             (unsigned long)(skipped.count - 5)];
+        }
+        [fullMessage appendFormat:@"%@Bỏ qua %lu file:\n%@", fullMessage.length > 0 ? @"\n\n" : @"",
+         (unsigned long)skipped.count, [skipped componentsJoinedByString:@"\n"]];
     }
     if (failure) {
         [message appendFormat:@"%@Dừng tại: %@\nCác tweak còn lại chưa restore.",
@@ -1163,6 +1192,21 @@
             [TPRestoreManager attemptRespring];
         }]];
     }
+    if (done.count > 5 || skipped.count > 5) {
+        NSString *full = [fullMessage copy];
+        [alert addAction:[UIAlertAction actionWithTitle:@"Xem tất cả" style:UIAlertActionStyleDefault
+                                                handler:^(UIAlertAction *action) {
+            UIAlertController *all = [UIAlertController alertControllerWithTitle:@"Báo cáo đầy đủ"
+                                                                         message:full
+                                                                  preferredStyle:UIAlertControllerStyleAlert];
+            [all addAction:[UIAlertAction actionWithTitle:@"Sao chép báo cáo" style:UIAlertActionStyleDefault
+                                                  handler:^(UIAlertAction *b) {
+                [UIPasteboard generalPasteboard].string = full;
+            }]];
+            [all addAction:[UIAlertAction actionWithTitle:@"Đóng" style:UIAlertActionStyleCancel handler:nil]];
+            [self presentViewController:all animated:YES completion:nil];
+        }]];
+    }
     [alert addAction:[UIAlertAction actionWithTitle:@"Để sau" style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
 }
@@ -1180,7 +1224,11 @@
     switch (section) {
         case 0: return 1;
         case 1: return 4; // thẻ 2x2 (2 hàng) + chế độ restore + lưu bản convert
-        case 2: return (NSInteger)MAX([self visibleItems].count, 1);
+        case 2: {
+            NSUInteger visible = [self visibleItems].count;
+            if (visible <= 5) return (NSInteger)MAX(visible, 1);
+            return self.listExpanded ? (NSInteger)visible + 1 : 6; // 5 hàng + hàng xổ xuống
+        }
         case 3: {
             NSMutableArray<TPBackupItem *> *problems = [NSMutableArray array];
             for (TPBackupItem *item in self.items) {
@@ -1203,8 +1251,10 @@
         case 0: return @"Lọc theo dạng nguồn";
         case 1: return [NSString stringWithFormat:@"Convert về dạng máy (máy hiện tại: %@)",
                         [TPSchemeUtil nameForScheme:[TPSchemeUtil deviceScheme]]];
-        case 2: return [NSString stringWithFormat:@"Danh sách từ %@ — chạm file lệch dạng để chọn convert riêng",
-                        self.sourceDescription];
+        case 2: return [NSString stringWithFormat:@"Danh sách từ %@ (%lu tweak, đã chọn %lu, còn lại %lu) — chạm file lệch dạng để chọn convert riêng",
+                        self.sourceDescription, (unsigned long)[self visibleItems].count,
+                        (unsigned long)self.selectedKeys.count,
+                        (unsigned long)(self.items.count - self.doneNotes.count)];
         case 3: return @"Tóm tắt";
         default: return nil;
     }
@@ -1330,6 +1380,17 @@
         NSArray<TPBackupItem *> *visible = [self visibleItems];
         if (visible.count == 0) {
             cell.textLabel.text = @"Không có file nào thuộc dạng đang lọc";
+            cell.detailTextLabel.text = nil;
+            return cell;
+        }
+        if (visible.count > 5 &&
+            indexPath.row == (self.listExpanded ? (NSInteger)visible.count : 5)) {
+            cell.textLabel.text = self.listExpanded
+                ? @"Thu gọn danh sách ▲"
+                : [NSString stringWithFormat:@"Còn %lu tweak nữa ở dưới — bấm để xổ xuống xem ▼",
+                   (unsigned long)(visible.count - 5)];
+            cell.textLabel.textColor = [UIColor systemBlueColor];
+            cell.textLabel.textAlignment = NSTextAlignmentCenter;
             cell.detailTextLabel.text = nil;
             return cell;
         }
@@ -1501,6 +1562,7 @@ Chạm để mở trong Sileo / thêm nguồn / gỡ gói xung đột",
     if (self.items.count == 0 || indexPath.section != 2) return nil;
     NSArray<TPBackupItem *> *visible = [self visibleItems];
     if (indexPath.row >= (NSInteger)visible.count) return nil;
+    if (visible.count > 5 && !self.listExpanded && indexPath.row >= 5) return nil;
     TPBackupItem *item = visible[(NSUInteger)indexPath.row];
     UIContextualAction *convert = [UIContextualAction
         contextualActionWithStyle:UIContextualActionStyleNormal
@@ -1521,6 +1583,12 @@ Chạm để mở trong Sileo / thêm nguồn / gỡ gói xung đột",
     }
     if (indexPath.section == 2) {
         NSArray<TPBackupItem *> *visible = [self visibleItems];
+        if (visible.count > 5 &&
+            indexPath.row == (self.listExpanded ? (NSInteger)visible.count : 5)) {
+            self.listExpanded = !self.listExpanded;
+            { [self saveSession]; [self.tableView reloadData]; }
+            return;
+        }
         if (indexPath.row >= (NSInteger)visible.count) return;
         TPBackupItem *item = visible[(NSUInteger)indexPath.row];
         NSString *tapKey = [self keyForItem:item];

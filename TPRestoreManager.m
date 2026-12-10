@@ -287,7 +287,8 @@ static BOOL TPWriteDataToDestination(NSData *data, NSString *dest, unsigned int 
     NSString *snapshotPath = [snapshotDir stringByAppendingPathComponent:[NSString stringWithFormat:@"status-%@", [formatter stringFromDate:[NSDate date]]]];
     [fm copyItemAtPath:[self dpkgStatusPath] toPath:snapshotPath error:nil];
     TPLog(@"Da sao luu dpkg status -> %@", snapshotPath);
-    if (includePrefs && item.hasPrefs) {
+    // Snapshot prefs hiện tại trước khi cài (kể cả khi bản backup không có prefs).
+    if (includePrefs) {
         [self snapshotCurrentPrefsForItem:item];
     }
     // Chạy preinst bằng helper root trước khi chép file (như dpkg/Sileo).
@@ -367,7 +368,8 @@ static BOOL TPWriteDataToDestination(NSData *data, NSString *dest, unsigned int 
 
     if (progress) progress(@"Đang khôi phục thông số (prefs)…");
     NSString *prefsError = nil;
-    if (includePrefs && item.hasPrefs) {
+    // Snapshot prefs hiện tại trước khi cài (kể cả khi bản backup không có prefs).
+    if (includePrefs) {
         [self restorePrefsOnly:item error:&prefsError];
         if (prefsError) TPLog(@"Restore prefs kem theo co loi: %@", prefsError);
     }

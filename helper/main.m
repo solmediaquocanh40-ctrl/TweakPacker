@@ -293,6 +293,36 @@ static int TPCmdSearch(NSArray<NSString *> *args) {
     return 0;
 }
 
+
+// Gỡ 1 gói bằng dpkg (chỉ mã gói hợp lệ, không shell tuỳ ý).
+static int TPCmdDpkgRemove(NSArray<NSString *> *args) {
+    if (args.count < 2) { fprintf(stderr, "dpkg-remove thieu ma goi\n"); return 2; }
+    NSString *packageID = args[1];
+    NSCharacterSet *allowed = [NSCharacterSet characterSetWithCharactersInString:
+                               @"abcdefghijklmnopqrstuvwxyz0123456789+.-"];
+    if (packageID.length == 0 ||
+        [packageID rangeOfCharacterFromSet:[allowed invertedSet]].location != NSNotFound) {
+        fprintf(stderr, "Ma goi khong hop le\n");
+        return 2;
+    }
+    NSString *dpkg = nil;
+    for (NSString *candidate in @[@"/var/jb/usr/bin/dpkg", @"/usr/bin/dpkg"]) {
+        if (access([candidate fileSystemRepresentation], X_OK) == 0) { dpkg = candidate; break; }
+    }
+    if (!dpkg) { fprintf(stderr, "Khong thay dpkg\n"); return 1; }
+    TPHelperLog(@"dpkg-remove %@", packageID);
+    pid_t pid = 0;
+    const char *argv[] = { dpkg.UTF8String, "--remove", packageID.UTF8String, NULL };
+    int spawnResult = posix_spawn(&pid, dpkg.UTF8String, NULL, NULL,
+                                  (char *const *)argv, environ);
+    if (spawnResult != 0) { fprintf(stderr, "Khong chay duoc dpkg: %s\n", strerror(spawnResult)); return 1; }
+    int status = 0;
+    waitpid(pid, &status, 0);
+    int code = WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+    TPHelperLog(@"dpkg-remove %@ -> %d", packageID, code);
+    return code;
+}
+
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
         // Setuid root: nâng euid lên 0 thật sự để ghi được vùng hệ thống.
@@ -324,6 +354,7 @@ int main(int argc, const char *argv[]) {
         if ([command isEqualToString:@"uicache"]) return TPCmdUICache(args);
         if ([command isEqualToString:@"flush-prefs"]) return TPCmdFlushPrefs();
         if ([command isEqualToString:@"search"]) return TPCmdSearch(args);
+        if ([command isEqualToString:@"dpkg-remove"]) return TPCmdDpkgRemove(args);
         fprintf(stderr, "Lenh khong duoc phep: %s\n", command.UTF8String);
         return 2;
     }

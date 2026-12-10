@@ -345,6 +345,10 @@
     item.dataBackups = [dataBackups copy];
     item.fileList = [fileList copy];
     item.dependsRaw = package.dependsRaw;
+    item.conflictsRaw = package.conflictsRaw;
+    NSDictionary<NSString *, NSString *> *origin = [TPDpkg sourceInfoForPackageID:package.packageID];
+    item.originSourceName = origin[@"sourceName"] ?: @"";
+    item.originSourceURL = origin[@"sourceURL"] ?: @"";
     item.scriptNames = scriptNames;
     item.integrityOK = integrityOK;
     item.integrityNote = integrityNote;
@@ -371,6 +375,9 @@
         @"data": [dataBackups copy],
         @"files": [fileList copy],
         @"depends": package.dependsRaw ?: @"",
+        @"conflicts": package.conflictsRaw ?: @"",
+        @"originSourceName": item.originSourceName ?: @"",
+        @"originSourceURL": item.originSourceURL ?: @"",
         @"scripts": scriptNames ?: @[],
         @"integrityOK": @(integrityOK),
         @"integrityNote": integrityNote ?: @"",
@@ -453,6 +460,9 @@
                 item.dataBackups = [manifest[@"data"] isKindOfClass:[NSArray class]] ? manifest[@"data"] : @[];
                 item.fileList = [manifest[@"files"] isKindOfClass:[NSArray class]] ? manifest[@"files"] : @[];
                 item.dependsRaw = manifest[@"depends"] ?: @"";
+                item.conflictsRaw = manifest[@"conflicts"] ?: @"";
+                item.originSourceName = manifest[@"originSourceName"] ?: @"";
+                item.originSourceURL = manifest[@"originSourceURL"] ?: @"";
                 item.scriptNames = [manifest[@"scripts"] isKindOfClass:[NSArray class]] ? manifest[@"scripts"] : @[];
                 item.integrityOK = [manifest[@"integrityOK"] boolValue];
                 item.integrityNote = manifest[@"integrityNote"] ?: @"";
@@ -774,6 +784,10 @@
     item.dataBackups = [dataBackups copy];
     item.fileList = [fileList copy];
     item.dependsRaw = package.dependsRaw;
+    item.conflictsRaw = package.conflictsRaw;
+    NSDictionary<NSString *, NSString *> *origin = [TPDpkg sourceInfoForPackageID:package.packageID];
+    item.originSourceName = origin[@"sourceName"] ?: @"";
+    item.originSourceURL = origin[@"sourceURL"] ?: @"";
     item.scriptNames = scriptNames;
     item.integrityOK = integrityOK;
     item.integrityNote = integrityNote;
@@ -800,6 +814,9 @@
         @"data": [dataBackups copy],
         @"files": [fileList copy],
         @"depends": package.dependsRaw ?: @"",
+        @"conflicts": package.conflictsRaw ?: @"",
+        @"originSourceName": item.originSourceName ?: @"",
+        @"originSourceURL": item.originSourceURL ?: @"",
         @"scripts": scriptNames ?: @[],
         @"integrityOK": @(integrityOK),
         @"integrityNote": integrityNote ?: @"",
@@ -876,6 +893,9 @@
     item.prefsBackups = [m[@"prefs"] isKindOfClass:[NSArray class]] ? m[@"prefs"] : @[];
     item.fileList = [m[@"files"] isKindOfClass:[NSArray class]] ? m[@"files"] : @[];
     item.dependsRaw = m[@"depends"] ?: @"";
+    item.conflictsRaw = m[@"conflicts"] ?: @"";
+    item.originSourceName = m[@"originSourceName"] ?: @"";
+    item.originSourceURL = m[@"originSourceURL"] ?: @"";
     item.scriptNames = [m[@"scripts"] isKindOfClass:[NSArray class]] ? m[@"scripts"] : @[];
     item.integrityOK = [m[@"integrityOK"] boolValue];
     item.integrityNote = m[@"integrityNote"] ?: @"";
@@ -922,6 +942,7 @@
     item.fileList = [fileList copy];
     item.prefsBackups = @[];
     item.dependsRaw = [reader controlField:@"Depends"];
+    item.conflictsRaw = [reader controlField:@"Conflicts"];
     item.scriptNames = reader.maintainerScriptNames;
     item.integrityOK = YES;
     item.integrityNote = @"Bản lẻ từ TweakPacker 1.0.0 — chưa có manifest/prefs";

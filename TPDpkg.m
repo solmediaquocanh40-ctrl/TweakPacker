@@ -121,6 +121,7 @@
     if (author.length == 0) author = fields[@"Maintainer"];
     pkg.author = author ?: @"";
     pkg.dependsRaw = fields[@"Depends"] ?: @"";
+    pkg.conflictsRaw = fields[@"Conflicts"] ?: @"";
     NSString *desc = fields[@"Description"] ?: @"";
     pkg.shortDescription = [[desc componentsSeparatedByString:@"\n"] firstObject] ?: @"";
     pkg.controlText = [[controlLines componentsJoinedByString:@"\n"] stringByAppendingString:@"\n"];
@@ -437,6 +438,65 @@ static NSUInteger TPLongestCommonPrefixLength(NSString *a, NSString *b) {
         }
     }
     return appIconPath;
+}
+
+
++ (NSDictionary<NSString *, NSString *> *)sourceInfoForPackageID:(NSString *)packageID {
+    if (packageID.length == 0) return nil;
+    static NSMutableDictionary<NSString *, NSDictionary *> *cache = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{ cache = [NSMutableDictionary dictionary]; });
+    if (cache[packageID]) {
+        return [cache[packageID] isEqual:[NSNull null]] ? nil : cache[packageID];
+    }
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *prefix = [self jbPrefix];
+    NSArray<NSString *> *listsDirs = @[
+        [prefix stringByAppendingString:@"/var/lib/apt/lists"],
+        @"/var/lib/apt/lists",
+    ];
+    NSString *needle = [NSString stringWithFormat:@"\nPackage: %@\n", packageID];
+    NSDictionary<NSString *, NSString *> *found = nil;
+    for (NSString *dir in listsDirs) {
+        for (NSString *file in [fm contentsOfDirectoryAtPath:dir error:nil] ?: @[]) {
+            if (![file hasSuffix:@"_Packages"]) continue;
+            NSString *path = [dir stringByAppendingPathComponent:file];
+            NSString *raw = [NSString stringWithContentsOfFile:path
+                                                      encoding:NSUTF8StringEncoding error:nil];
+            if (!raw) continue;
+            NSString *padded = [@"\n" stringByAppendingString:raw];
+            NSRange hit = [padded rangeOfString:needle];
+            if (hit.location == NSNotFound) continue;
+            // Lấy stanza chứa gói để đọc Name.
+            NSUInteger start = hit.location;
+            NSRange endRange = [padded rangeOfString:@"\n\n" options:0
+                                               range:NSMakeRange(start, padded.length - start)];
+            NSUInteger end = endRange.location == NSNotFound ? padded.length : endRange.location;
+            NSString *stanza = [padded substringWithRange:NSMakeRange(start, end - start)];
+            NSString *name = packageID;
+            for (NSString *line in [stanza componentsSeparatedByString:@"\n"]) {
+                if ([line hasPrefix:@"Name: "]) name = [line substringFromIndex:6];
+            }
+            // Tên file lists: <host>[_<path>]_dists_<suite>_..._Packages
+            NSString *base = file;
+            NSRange dists = [base rangeOfString:@"_dists_"];
+            if (dists.location != NSNotFound) base = [base substringToIndex:dists.location];
+            NSArray<NSString *> *parts = [base componentsSeparatedByString:@"_"];
+            NSString *host = parts.firstObject ?: @"";
+            NSString *repoPath = parts.count > 1
+                ? [[parts subarrayWithRange:NSMakeRange(1, parts.count - 1)] componentsJoinedByString:@"/"]
+                : @"";
+            NSString *url = repoPath.length > 0
+                ? [NSString stringWithFormat:@"https://%@/%@/", host, repoPath]
+                : [NSString stringWithFormat:@"https://%@/", host];
+            found = @{ @"packageID": packageID, @"name": name,
+                       @"sourceName": host, @"sourceURL": url };
+            break;
+        }
+        if (found) break;
+    }
+    cache[packageID] = found ?: (NSDictionary *)[NSNull null];
+    return found;
 }
 
 @end

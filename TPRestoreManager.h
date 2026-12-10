@@ -8,6 +8,11 @@
 
 // Các gói phụ thuộc (Depends) mà máy chưa có — rỗng nếu đủ.
 + (NSArray<NSString *> *)missingDependenciesForItem:(TPBackupItem *)item;
+// Chi tiết từng phụ thuộc thiếu: [{packageID, name, sourceName, sourceURL}]
+// sourceURL rỗng = không biết nguồn trên máy này.
++ (NSArray<NSDictionary<NSString *, NSString *> *> *)missingDependencyDetailsForItem:(TPBackupItem *)item;
+// Gói đang cài mà bản backup khai Conflicts: [{packageID, name}]
++ (NSArray<NSDictionary<NSString *, NSString *> *> *)conflictingInstalledForItem:(TPBackupItem *)item;
 // Lý do KHÔNG được restore tại máy (thiếu phụ thuộc, mất file .deb...). Rỗng = restore được.
 + (NSArray<NSString *> *)blockingProblemsForItem:(TPBackupItem *)item;
 // Cảnh báo nên biết trước khi restore tại máy (có script cài đặt, hạ cấp, ghi đè prefs...).

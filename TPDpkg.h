@@ -9,6 +9,7 @@
 @property (nonatomic, copy) NSString *section;
 @property (nonatomic, copy) NSString *author;
 @property (nonatomic, copy) NSString *dependsRaw;
+@property (nonatomic, copy) NSString *conflictsRaw;
 @property (nonatomic, copy) NSString *shortDescription;
 // Nguyên văn stanza trong dpkg status, đã bỏ trường Status và Conffiles — dùng làm file control khi đóng lại .deb.
 @property (nonatomic, copy) NSString *controlText;
@@ -51,5 +52,8 @@
 + (NSArray<NSString *> *)listDirectoryAtPath:(NSString *)path;
 // Đường dẫn file icon của gói (PreferenceLoader / bundle / app), nil nếu không có. Có cache theo package ID.
 + (NSString *)iconPathForPackage:(TPPackage *)package;
+// Nguồn repo chứa gói theo danh sách apt trên máy (lists + sources.list.d).
+// Trả {packageID, name, sourceName, sourceURL} hoặc nil nếu không biết nguồn.
++ (NSDictionary<NSString *, NSString *> *)sourceInfoForPackageID:(NSString *)packageID;
 
 @end

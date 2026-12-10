@@ -207,4 +207,9 @@ extern char **environ;
     return [paths copy];
 }
 
+
++ (BOOL)removePackageWithID:(NSString *)packageID output:(NSString **)outOutput {
+    return [self runCommand:@[@"dpkg-remove", packageID ?: @""] output:outOutput] == 0;
+}
+
 @end

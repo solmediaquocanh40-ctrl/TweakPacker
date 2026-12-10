@@ -166,6 +166,42 @@ static BOOL TPWriteDataToDestination(NSData *data, NSString *dest, unsigned int 
     return [missing copy];
 }
 
+
++ (NSArray<NSDictionary<NSString *, NSString *> *> *)missingDependencyDetailsForItem:(TPBackupItem *)item {
+    NSMutableArray<NSDictionary<NSString *, NSString *> *> *details = [NSMutableArray array];
+    for (NSString *depID in [self missingDependenciesForItem:item]) {
+        NSDictionary<NSString *, NSString *> *info = [TPDpkg sourceInfoForPackageID:depID];
+        [details addObject:@{
+            @"packageID": depID,
+            @"name": info[@"name"] ?: depID,
+            @"sourceName": info[@"sourceName"] ?: @"",
+            @"sourceURL": info[@"sourceURL"] ?: @"",
+        }];
+    }
+    return [details copy];
+}
+
++ (NSArray<NSDictionary<NSString *, NSString *> *> *)conflictingInstalledForItem:(TPBackupItem *)item {
+    if (item.conflictsRaw.length == 0) return @[];
+    NSMutableDictionary<NSString *, NSString *> *installedNames = [NSMutableDictionary dictionary];
+    for (TPPackage *pkg in [TPDpkg installedPackages]) {
+        installedNames[pkg.packageID] = pkg.displayName ?: pkg.packageID;
+    }
+    NSMutableArray<NSDictionary<NSString *, NSString *> *> *conflicts = [NSMutableArray array];
+    for (NSString *part in [item.conflictsRaw componentsSeparatedByString:@","]) {
+        NSString *dep = [part stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+        NSRange paren = [dep rangeOfString:@"("];
+        if (paren.location != NSNotFound) {
+            dep = [[dep substringToIndex:paren.location]
+                   stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+        }
+        if (dep.length == 0 || [dep isEqualToString:item.packageID]) continue;
+        NSString *name = installedNames[dep];
+        if (name) [conflicts addObject:@{ @"packageID": dep, @"name": name }];
+    }
+    return [conflicts copy];
+}
+
 + (NSArray<NSString *> *)blockingProblemsForItem:(TPBackupItem *)item {
     NSMutableArray<NSString *> *problems = [NSMutableArray array];
     if (![TPDpkg pathExistsAt:item.debPath]) {

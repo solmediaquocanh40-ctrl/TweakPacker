@@ -38,6 +38,9 @@ NS_ASSUME_NONNULL_BEGIN
 + (BOOL)runUICacheForAppAtPath:(nullable NSString *)appPath;
 // Làm mới bộ nhớ đệm prefs (cfprefsd) sau khi restore prefs.
 + (BOOL)flushPrefsCache;
+// Gỡ gói xung đột bằng dpkg qua helper root (mã gói đã kiểm tra trong helper).
++ (BOOL)removePackageWithID:(NSString *)packageID
+                     output:(NSString * _Nullable * _Nullable)outOutput;
 // Tìm file theo tên trên toàn máy (giới hạn thư mục + số kết quả).
 // cancelFlag: con trỏ BOOL, đặt YES từ luồng khác để dừng (giết tiến trình helper).
 + (NSArray<NSString *> *)searchDeviceForFileName:(NSString *)fileName

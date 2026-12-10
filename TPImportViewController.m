@@ -3,6 +3,7 @@
 #import "TPBackupManager.h"
 #import "TPCheck.h"
 #import "TPConvert.h"
+#import "TPHelperClient.h"
 #import "TPProgressHUD.h"
 #import "TPRestoreManager.h"
 #import "TPTheme.h"
@@ -23,6 +24,7 @@
 @property (nonatomic, strong) UISegmentedControl *modeControl;
 @property (nonatomic, strong) UISwitch *saveConvertedSwitch;
 @property (nonatomic, copy) NSString *sourceDescription;
+@property (nonatomic, copy) NSArray<TPBackupItem *> *problemItems; // đã chọn nhưng thiếu phụ thuộc/xung đột
 - (void)pickTapped;
 - (void)typePathTapped;
 - (void)restoreTapped;
@@ -425,24 +427,213 @@
     [self presentViewController:sheet animated:YES completion:nil];
 }
 
+- (void)selectionActionsTapped {
+    UIAlertController *sheet = [UIAlertController
+        alertControllerWithTitle:[NSString stringWithFormat:@"Đã chọn %lu/%lu tweak",
+                                  (unsigned long)self.selectedKeys.count,
+                                  (unsigned long)self.items.count]
+                         message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Chọn tất cả" style:UIAlertActionStyleDefault
+                                            handler:^(UIAlertAction *a) {
+        for (TPBackupItem *item in self.items) [self.selectedKeys addObject:[self keyForItem:item]];
+        [self.tableView reloadData];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Bỏ chọn tất cả" style:UIAlertActionStyleDefault
+                                            handler:^(UIAlertAction *a) {
+        [self.selectedKeys removeAllObjects];
+        [self.tableView reloadData];
+    }]];
+    for (NSNumber *n in @[@(TPSchemeRootless), @(TPSchemeRoothide), @(TPSchemeRootful)]) {
+        TPScheme scheme = (TPScheme)n.integerValue;
+        [sheet addAction:[UIAlertAction
+            actionWithTitle:[NSString stringWithFormat:@"Chỉ chọn file %@",
+                             [TPSchemeUtil nameForScheme:scheme]]
+                      style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+            [self.selectedKeys removeAllObjects];
+            for (TPBackupItem *item in self.items) {
+                if (item.scheme == scheme) [self.selectedKeys addObject:[self keyForItem:item]];
+            }
+            [self.tableView reloadData];
+        }]];
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Chỉ chọn file xanh (an toàn)" style:UIAlertActionStyleDefault
+                                            handler:^(UIAlertAction *a) {
+        [self.selectedKeys removeAllObjects];
+        for (TPBackupItem *item in self.items) {
+            NSNumber *color = self.perFileCheckColor[[self keyForItem:item]];
+            NSInteger c = color ? color.integerValue : item.checkColor;
+            if (c == 0) [self.selectedKeys addObject:[self keyForItem:item]];
+        }
+        [self.tableView reloadData];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.sourceView = self.view;
+    sheet.popoverPresentationController.sourceRect = CGRectMake(self.view.bounds.size.width / 2.0,
+                                                                self.view.bounds.size.height / 2.0, 1, 1);
+    [self presentViewController:sheet animated:YES completion:nil];
+}
+
+// Hàng vấn đề (thiếu phụ thuộc / xung đột): nút mở Sileo, thêm nguồn, sao chép mã, gỡ gói xung đột.
+- (void)showProblemActionsForItem:(TPBackupItem *)item {
+    NSArray<NSDictionary<NSString *, NSString *> *> *missing =
+        [TPRestoreManager missingDependencyDetailsForItem:item];
+    NSArray<NSDictionary<NSString *, NSString *> *> *conflicts =
+        [TPRestoreManager conflictingInstalledForItem:item];
+    NSMutableString *message = [NSMutableString string];
+    for (NSDictionary *dep in missing) {
+        [message appendFormat:@"Thiếu phụ thuộc: %@ (%@)%@\n", dep[@"name"], dep[@"packageID"],
+         [dep[@"sourceURL"] length] > 0
+             ? [NSString stringWithFormat:@" — nguồn %@ (%@)", dep[@"sourceName"], dep[@"sourceURL"]]
+             : @" — chưa biết nguồn trên máy này"];
+    }
+    for (NSDictionary *conflict in conflicts) {
+        [message appendFormat:@"Xung đột với gói đang cài: %@ (%@)\n",
+         conflict[@"name"], conflict[@"packageID"]];
+    }
+    if (item.originSourceURL.length > 0) {
+        [message appendFormat:@"Nguồn gốc của tweak lúc backup: %@ (%@)",
+         item.originSourceName, item.originSourceURL];
+    }
+    UIAlertController *sheet = [UIAlertController
+        alertControllerWithTitle:item.displayName message:[message copy]
+                  preferredStyle:UIAlertControllerStyleActionSheet];
+    for (NSDictionary *dep in missing) {
+        NSString *depID = dep[@"packageID"];
+        [sheet addAction:[UIAlertAction
+            actionWithTitle:[NSString stringWithFormat:@"Mở trong Sileo: %@", dep[@"name"]]
+                      style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+            NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"sileo://package/%@", depID]];
+            [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:nil];
+        }]];
+        if ([dep[@"sourceURL"] length] > 0) {
+            NSString *sourceURL = dep[@"sourceURL"];
+            [sheet addAction:[UIAlertAction
+                actionWithTitle:[NSString stringWithFormat:@"Thêm nguồn %@", dep[@"sourceName"]]
+                          style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+                NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"sileo://source/%@", sourceURL]];
+                [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:^(BOOL ok) {
+                    if (!ok) [UIPasteboard generalPasteboard].string = sourceURL;
+                }];
+            }]];
+        }
+        [sheet addAction:[UIAlertAction
+            actionWithTitle:[NSString stringWithFormat:@"Sao chép mã gói %@", depID]
+                      style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+            [UIPasteboard generalPasteboard].string = depID;
+        }]];
+    }
+    for (NSDictionary *conflict in conflicts) {
+        NSString *conflictID = conflict[@"packageID"];
+        [sheet addAction:[UIAlertAction
+            actionWithTitle:[NSString stringWithFormat:@"Gỡ gói xung đột: %@", conflict[@"name"]]
+                      style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+            UIAlertController *confirm = [UIAlertController
+                alertControllerWithTitle:@"Gỡ gói xung đột?"
+                                 message:[NSString stringWithFormat:
+                                          @"Gỡ %@ (%@) khỏi máy bằng dpkg qua helper root? Việc này không hoàn tác tự động được.",
+                                          conflict[@"name"], conflictID]
+                          preferredStyle:UIAlertControllerStyleAlert];
+            [confirm addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
+            [confirm addAction:[UIAlertAction actionWithTitle:@"Gỡ gói" style:UIAlertActionStyleDestructive
+                                                      handler:^(UIAlertAction *b) {
+                dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                    NSString *output = nil;
+                    BOOL ok = [TPHelperClient removePackageWithID:conflictID output:&output];
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        UIAlertController *done = [UIAlertController
+                            alertControllerWithTitle:ok ? @"Đã gỡ gói xung đột" : @"Gỡ thất bại"
+                                             message:ok ? conflictID
+                                                 : (output.length > 0 ? output
+                                                    : @"Helper chưa sẵn sàng hoặc dpkg báo lỗi.")
+                                      preferredStyle:UIAlertControllerStyleAlert];
+                        [done addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+                        [self presentViewController:done animated:YES completion:nil];
+                        [self.tableView reloadData];
+                    });
+                });
+            }]];
+            [self presentViewController:confirm animated:YES completion:nil];
+        }]];
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Bỏ qua tweak này (bỏ chọn)" style:UIAlertActionStyleDefault
+                                            handler:^(UIAlertAction *a) {
+        [self.selectedKeys removeObject:[self keyForItem:item]];
+        [self.tableView reloadData];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.sourceView = self.view;
+    sheet.popoverPresentationController.sourceRect = CGRectMake(self.view.bounds.size.width / 2.0,
+                                                                self.view.bounds.size.height / 2.0, 1, 1);
+    [self presentViewController:sheet animated:YES completion:nil];
+}
+
 - (void)restoreTapped {
     NSMutableArray<TPBackupItem *> *targets = [NSMutableArray array];
     for (TPBackupItem *item in self.items) {
         if ([self.selectedKeys containsObject:[self keyForItem:item]]) [targets addObject:item];
     }
     if (targets.count == 0) return;
+    // Kiểm tra trước theo nhóm: sẵn sàng / thiếu phụ thuộc / xung đột / đỏ.
+    NSMutableArray<NSString *> *ready = [NSMutableArray array];
+    NSMutableArray<NSString *> *depGroup = [NSMutableArray array];
+    NSMutableArray<NSString *> *conflictGroup = [NSMutableArray array];
+    NSMutableArray<NSString *> *redGroup = [NSMutableArray array];
+    for (TPBackupItem *item in targets) {
+        NSArray<NSDictionary<NSString *, NSString *> *> *missing =
+            self.modeControl.selectedSegmentIndex == 2
+                ? @[] : [TPRestoreManager missingDependencyDetailsForItem:item];
+        NSArray<NSDictionary<NSString *, NSString *> *> *conflicts =
+            self.modeControl.selectedSegmentIndex == 2
+                ? @[] : [TPRestoreManager conflictingInstalledForItem:item];
+        NSNumber *colorNum = self.perFileCheckColor[[self keyForItem:item]];
+        NSInteger color = colorNum ? colorNum.integerValue : item.checkColor;
+        if (missing.count > 0) {
+            NSMutableArray<NSString *> *names = [NSMutableArray array];
+            for (NSDictionary *dep in missing) {
+                [names addObject:[NSString stringWithFormat:@"%@ (%@)%@", dep[@"name"], dep[@"packageID"],
+                    [dep[@"sourceURL"] length] > 0
+                        ? [NSString stringWithFormat:@" — nguồn %@", dep[@"sourceName"]]
+                        : @" — chưa biết nguồn"]];
+            }
+            [depGroup addObject:[NSString stringWithFormat:@"%@: thiếu %@",
+                                 item.displayName, [names componentsJoinedByString:@", "]]];
+        } else if (conflicts.count > 0) {
+            NSMutableArray<NSString *> *names = [NSMutableArray array];
+            for (NSDictionary *c in conflicts) {
+                [names addObject:[NSString stringWithFormat:@"%@ (%@)", c[@"name"], c[@"packageID"]]];
+            }
+            [conflictGroup addObject:[NSString stringWithFormat:@"%@: xung đột %@",
+                                      item.displayName, [names componentsJoinedByString:@", "]]];
+        } else if (color == 2) {
+            [redGroup addObject:item.displayName];
+        } else {
+            [ready addObject:item.displayName];
+        }
+    }
     NSMutableString *message = [NSMutableString stringWithFormat:
         @"Restore %lu tweak từ %@?\nConvert: %@ · Chế độ: %@",
         (unsigned long)targets.count, self.sourceDescription,
         [TPSchemeUtil nameForScheme:self.targetScheme],
         [self.modeControl titleForSegmentAtIndex:(NSUInteger)self.modeControl.selectedSegmentIndex]];
+    if (ready.count > 0) {
+        [message appendFormat:@"\n\n✓ Sẵn sàng (%lu): %@", (unsigned long)ready.count,
+         [ready componentsJoinedByString:@", "]];
+    }
+    if (depGroup.count > 0) {
+        [message appendFormat:@"\n\n⚠ Thiếu phụ thuộc — sẽ BỎ QUA, các tweak khác vẫn restore (%lu):\n%@",
+         (unsigned long)depGroup.count, [depGroup componentsJoinedByString:@"\n"]];
+    }
+    if (conflictGroup.count > 0) {
+        [message appendFormat:@"\n\n⚠ Xung đột — sẽ BỎ QUA, các tweak khác vẫn restore (%lu):\n%@",
+         (unsigned long)conflictGroup.count, [conflictGroup componentsJoinedByString:@"\n"]];
+    }
+    if (redGroup.count > 0) {
+        [message appendFormat:@"\n\n🔴 Đỏ — sẽ dừng hỏi từng file (%lu): %@",
+         (unsigned long)redGroup.count, [redGroup componentsJoinedByString:@", "]];
+    }
     for (TPBackupItem *item in targets) {
         for (NSString *warning in [TPRestoreManager warningsForItem:item]) {
             [message appendFormat:@"\n• %@: %@", item.displayName, warning];
-        }
-        NSArray<NSString *> *blocking = [TPRestoreManager blockingProblemsForItem:item];
-        for (NSString *problem in blocking) {
-            [message appendFormat:@"\n✗ %@: %@", item.displayName, problem];
         }
     }
     UIAlertController *confirm = [UIAlertController alertControllerWithTitle:@"Xác nhận restore"
@@ -471,6 +662,9 @@
     copy.dataBackups = item.dataBackups;
     copy.fileList = item.fileList;
     copy.dependsRaw = item.dependsRaw;
+    copy.conflictsRaw = item.conflictsRaw;
+    copy.originSourceName = item.originSourceName;
+    copy.originSourceURL = item.originSourceURL;
     copy.scriptNames = item.scriptNames;
     copy.scheme = scheme;
     copy.convertWarnings = warnings ?: @[];
@@ -504,6 +698,35 @@
     [hud updateWithStep:[NSString stringWithFormat:@"%@ (%lu/%lu)", item.displayName,
                          (unsigned long)(index + 1), (unsigned long)targets.count]
                fraction:(float)index / (float)MAX(targets.count, 1)];
+
+    // Thiếu phụ thuộc / xung đột: bỏ qua riêng tweak này kèm ghi chú, các tweak
+    // khác vẫn tiếp tục. Chỉ lỗi cài đặt nghiêm trọng mới dừng cả đợt.
+    if (mode != 2) {
+        NSArray<NSDictionary<NSString *, NSString *> *> *missing =
+            [TPRestoreManager missingDependencyDetailsForItem:item];
+        NSArray<NSDictionary<NSString *, NSString *> *> *conflicts =
+            [TPRestoreManager conflictingInstalledForItem:item];
+        if (missing.count > 0 || conflicts.count > 0) {
+            NSMutableArray<NSString *> *notes = [NSMutableArray array];
+            for (NSDictionary *dep in missing) {
+                [notes addObject:[NSString stringWithFormat:@"thiếu phụ thuộc %@ (%@)%@",
+                    dep[@"name"], dep[@"packageID"],
+                    [dep[@"sourceURL"] length] > 0
+                        ? [NSString stringWithFormat:@" — nguồn %@ %@", dep[@"sourceName"], dep[@"sourceURL"]]
+                        : @" — chưa biết nguồn"]];
+            }
+            for (NSDictionary *c in conflicts) {
+                [notes addObject:[NSString stringWithFormat:@"xung đột với %@ (%@)",
+                                  c[@"name"], c[@"packageID"]]];
+            }
+            [skipped addObject:[NSString stringWithFormat:@"%@ — %@",
+                                item.displayName, [notes componentsJoinedByString:@"; "]]];
+            [self processTargets:targets index:index + 1 done:done skipped:skipped
+                        approved:approved hud:hud mode:mode
+                   saveConverted:saveConverted failure:nil];
+            return;
+        }
+    }
 
     // Dạng chưa rõ + chưa có lựa chọn riêng: hỏi, mặc định bỏ qua, không đoán.
     if (item.scheme == TPSchemeUnknown && !self.perFileTarget[key]) {
@@ -645,10 +868,12 @@
                                               item.displayName, errorMessage ?: @"lỗi không rõ"]];
                         return;
                     }
-                    [done addObject:[NSString stringWithFormat:@"%@ %@%@",
+                    [done addObject:[NSString stringWithFormat:@"%@ %@%@%@",
                                      item.displayName, item.version,
                                      converted ? [NSString stringWithFormat:@" (đã convert %@)",
-                                                  [TPSchemeUtil nameForScheme:itemTarget]] : @""]];
+                                                  [TPSchemeUtil nameForScheme:itemTarget]] : @"",
+                                     [approved containsObject:key]
+                                         ? @" — ⚠ có cảnh báo, đã xác nhận" : @""]];
                     [self processTargets:targets index:index + 1 done:done skipped:skipped
                                 approved:approved hud:hud mode:mode
                            saveConverted:saveConverted failure:nil];
@@ -710,8 +935,19 @@
         case 0: return 1;
         case 1: return 4; // thẻ 2x2 (2 hàng) + chế độ restore + lưu bản convert
         case 2: return (NSInteger)MAX([self visibleItems].count, 1);
-        case 3: return 2; // tóm tắt + cảnh báo
-        default: return 2; // convert tất cả + restore
+        case 3: {
+            NSMutableArray<TPBackupItem *> *problems = [NSMutableArray array];
+            for (TPBackupItem *item in self.items) {
+                if (![self.selectedKeys containsObject:[self keyForItem:item]]) continue;
+                if ([TPRestoreManager missingDependenciesForItem:item].count > 0 ||
+                    [TPRestoreManager conflictingInstalledForItem:item].count > 0) {
+                    [problems addObject:item];
+                }
+            }
+            self.problemItems = [problems copy];
+            return 2 + (NSInteger)problems.count; // tóm tắt + cảnh báo + hàng vấn đề
+        }
+        default: return 3; // convert tất cả + chọn lựa + restore
     }
 }
 
@@ -887,7 +1123,7 @@
                                                  trailingSymbol:selected ? @"✓" : @"○"];
         return cell;
     }
-    if (indexPath.section == 3) {
+    if (indexPath.section == 3 && indexPath.row < 2) {
         NSUInteger matchCount = 0, convertCount = 0, warningCount = 0;
         NSUInteger nRootless = 0, nRoothide = 0, nRootful = 0, nUnknown = 0;
         for (TPBackupItem *item in self.items) {
@@ -924,6 +1160,31 @@
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
         return cell;
     }
+    if (indexPath.section == 3 && indexPath.row >= 2) {
+        TPBackupItem *item = self.problemItems[(NSUInteger)(indexPath.row - 2)];
+        NSArray<NSDictionary<NSString *, NSString *> *> *missing =
+            [TPRestoreManager missingDependencyDetailsForItem:item];
+        NSArray<NSDictionary<NSString *, NSString *> *> *conflicts =
+            [TPRestoreManager conflictingInstalledForItem:item];
+        NSMutableArray<NSString *> *notes = [NSMutableArray array];
+        for (NSDictionary *dep in missing) {
+            [notes addObject:[NSString stringWithFormat:@"thiếu %@ (%@)%@", dep[@"name"], dep[@"packageID"],
+                [dep[@"sourceURL"] length] > 0
+                    ? [NSString stringWithFormat:@" — nguồn %@", dep[@"sourceName"]]
+                    : @" — chưa biết nguồn"]];
+        }
+        for (NSDictionary *c in conflicts) {
+            [notes addObject:[NSString stringWithFormat:@"xung đột %@ (%@)", c[@"name"], c[@"packageID"]]];
+        }
+        cell.textLabel.text = [NSString stringWithFormat:@"⚠ %@", item.displayName];
+        cell.textLabel.textColor = [UIColor systemOrangeColor];
+        cell.detailTextLabel.text = [NSString stringWithFormat:@"%@
+Chạm để mở trong Sileo / thêm nguồn / gỡ gói xung đột",
+                                     [notes componentsJoinedByString:@"
+"]];
+        cell.accessoryView = [TPSchemeUtil accessoryViewForScheme:item.scheme trailingSymbol:@"›"];
+        return cell;
+    }
     if (indexPath.row == 0) {
         NSUInteger mismatched = 0;
         for (TPBackupItem *item in self.items) {
@@ -932,6 +1193,11 @@
         cell.textLabel.text = [NSString stringWithFormat:@"Convert tất cả file chưa đúng dạng (%lu)",
                                (unsigned long)mismatched];
         cell.textLabel.textColor = mismatched > 0 ? [UIColor systemBlueColor] : [UIColor secondaryLabelColor];
+    } else if (indexPath.row == 1) {
+        cell.textLabel.text = [NSString stringWithFormat:
+            @"Chọn tất cả / Bỏ chọn tất cả / theo dạng / chỉ file xanh (đã chọn %lu/%lu)",
+            (unsigned long)self.selectedKeys.count, (unsigned long)self.items.count];
+        cell.textLabel.textColor = [UIColor systemBlueColor];
     } else {
         cell.textLabel.text = [NSString stringWithFormat:@"Restore %lu tweak đã chọn",
                                (unsigned long)self.selectedKeys.count];
@@ -987,11 +1253,21 @@
         }
         return;
     }
+    if (indexPath.section == 3 && indexPath.row >= 2) {
+        if (indexPath.row - 2 < (NSInteger)self.problemItems.count) {
+            [self showProblemActionsForItem:self.problemItems[(NSUInteger)(indexPath.row - 2)]];
+        }
+        return;
+    }
     if (indexPath.section == 4 && indexPath.row == 0) {
         [self convertAllMismatched];
         return;
     }
     if (indexPath.section == 4 && indexPath.row == 1) {
+        [self selectionActionsTapped];
+        return;
+    }
+    if (indexPath.section == 4 && indexPath.row == 2) {
         [self restoreTapped];
     }
 }

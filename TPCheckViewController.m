@@ -11,6 +11,8 @@
 @property (nonatomic, strong) TPCheckResult *result;
 @property (nonatomic, copy) NSArray<TPBackupItem *> *khoItems;
 @property (nonatomic, assign) BOOL searchCancel;
+@property (nonatomic, strong) TPBackupItem *currentItem;
+@property (nonatomic, copy) NSDictionary *pendingMissing; // file thiếu đang chờ chọn thay thế
 - (void)pickFileTapped;
 - (void)typePathTapped;
 - (void)exportReportTapped;
@@ -55,6 +57,7 @@
 }
 
 - (void)checkDebAtPath:(NSString *)path item:(TPBackupItem *)item {
+    self.currentItem = item;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         TPCheckResult *result = [TPCheck checkDebAtPath:path item:item];
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -78,6 +81,17 @@
     didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
     NSURL *url = urls.firstObject;
     if (!url) return;
+    if (self.pendingMissing) {
+        NSDictionary *missing = self.pendingMissing;
+        self.pendingMissing = nil;
+        [url startAccessingSecurityScopedResource];
+        NSString *tmp = [NSTemporaryDirectory() stringByAppendingPathComponent:url.lastPathComponent];
+        [[NSFileManager defaultManager] removeItemAtPath:tmp error:nil];
+        [[NSFileManager defaultManager] copyItemAtPath:url.path toPath:tmp error:nil];
+        [url stopAccessingSecurityScopedResource];
+        [self offerSupplementFromPath:tmp forMissing:missing];
+        return;
+    }
     [url startAccessingSecurityScopedResource];
     // Chép vào thư mục tạm để đọc ổn định sau khi picker đóng.
     NSString *tmp = [NSTemporaryDirectory() stringByAppendingPathComponent:url.lastPathComponent];
@@ -199,6 +213,37 @@
     [self presentViewController:sheet animated:YES completion:nil];
 }
 
+- (void)pickReplacementForMissing:(NSDictionary *)missing {
+    self.pendingMissing = missing;
+    UTType *dataType = [UTType typeWithIdentifier:@"public.data"];
+    UIDocumentPickerViewController *picker =
+        [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[dataType]];
+    picker.delegate = self;
+    picker.allowsMultipleSelection = NO;
+    [self presentViewController:picker animated:YES completion:nil];
+}
+
+- (void)typeReplacementPathForMissing:(NSDictionary *)missing {
+    UIAlertController *alert = [UIAlertController
+        alertControllerWithTitle:@"Nhập đường dẫn file thay thế"
+                         message:[NSString stringWithFormat:@"Đường dẫn file %@ bạn đã lưu (Filza/Files):",
+                                  missing[@"name"]]
+                  preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *textField) {
+        textField.placeholder = @"/var/mobile/...";
+        textField.autocapitalizationType = UITextAutocapitalizationTypeNone;
+        textField.autocorrectionType = UITextAutocorrectionTypeNo;
+    }];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Bổ sung" style:UIAlertActionStyleDefault
+                                            handler:^(UIAlertAction *action) {
+        NSString *path = [alert.textFields.firstObject.text
+            stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (path.length > 0) [self offerSupplementFromPath:path forMissing:missing];
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
 - (void)offerSupplementFromPath:(NSString *)foundPath forMissing:(NSDictionary *)missing {
     UIAlertController *alert = [UIAlertController
         alertControllerWithTitle:@"Bổ sung file này?"
@@ -226,7 +271,10 @@
             alertControllerWithTitle:ok ? @"Đã bổ sung" : @"Bổ sung thất bại"
                              message:ok ? dest : (error.localizedDescription ?: @"Không chép được file.")
                       preferredStyle:UIAlertControllerStyleAlert];
-        [done addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+        [done addAction:[UIAlertAction actionWithTitle:ok ? @"Kiểm tra lại" : @"OK"
+                                                  style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+            if (ok) [self checkDebAtPath:self.result.debPath item:self.currentItem];
+        }]];
         [self presentViewController:done animated:YES completion:nil];
     }]];
     [self presentViewController:alert animated:YES completion:nil];
@@ -379,9 +427,17 @@
                                                 handler:^(UIAlertAction *action) {
             [self openPathForMissing:missing];
         }]];
-        [sheet addAction:[UIAlertAction actionWithTitle:@"Tìm trên máy" style:UIAlertActionStyleDefault
+        [sheet addAction:[UIAlertAction actionWithTitle:@"Tìm tự động toàn máy" style:UIAlertActionStyleDefault
                                                 handler:^(UIAlertAction *action) {
             [self searchMissing:missing];
+        }]];
+        [sheet addAction:[UIAlertAction actionWithTitle:@"Tự chọn file thay thế (Files)" style:UIAlertActionStyleDefault
+                                                handler:^(UIAlertAction *action) {
+            [self pickReplacementForMissing:missing];
+        }]];
+        [sheet addAction:[UIAlertAction actionWithTitle:@"Nhập đường dẫn file thay thế" style:UIAlertActionStyleDefault
+                                                handler:^(UIAlertAction *action) {
+            [self typeReplacementPathForMissing:missing];
         }]];
         [sheet addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
         sheet.popoverPresentationController.sourceView = [tableView cellForRowAtIndexPath:indexPath];

@@ -20,6 +20,9 @@
 // Danh sách file trong .deb: [{path, size, type}] — path dạng debPath.
 @property (nonatomic, copy) NSArray<NSDictionary *> *fileList;
 @property (nonatomic, copy) NSString *dependsRaw;
+@property (nonatomic, copy) NSString *conflictsRaw;
+@property (nonatomic, copy) NSString *originSourceName; // nguồn repo lúc backup
+@property (nonatomic, copy) NSString *originSourceURL;
 @property (nonatomic, copy) NSArray<NSString *> *scriptNames;
 @property (nonatomic, assign) BOOL integrityOK;
 @property (nonatomic, copy) NSString *integrityNote;

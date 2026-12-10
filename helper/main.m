@@ -1,0 +1,330 @@
+// tweakpacker-helper — helper root của TweakPacker (setuid root qua postinst).
+// Chỉ nhận các lệnh cố định dưới đây, mọi đường dẫn đều bị kiểm tra:
+// phải là đường dẫn tuyệt đối, không chứa "..", không trỏ vào vùng cấm.
+// Không có lệnh nào chạy shell tuỳ ý từ tham số của app.
+#import <Foundation/Foundation.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <spawn.h>
+#include <signal.h>
+#include <unistd.h>
+#include <string.h>
+#include <stdlib.h>
+#include <stdio.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <dirent.h>
+#include <limits.h>
+#include <sys/wait.h>
+
+extern char **environ;
+
+static void TPHelperLog(NSString *format, ...) NS_FORMAT_FUNCTION(1, 2);
+static void TPHelperLog(NSString *format, ...) {
+    va_list args;
+    va_start(args, format);
+    NSString *line = [[NSString alloc] initWithFormat:format arguments:args];
+    va_end(args);
+    NSString *path = @"/var/mobile/Documents/TweakPacker-helper.log";
+    int fd = open([path fileSystemRepresentation], O_WRONLY | O_CREAT | O_APPEND, 0644);
+    if (fd >= 0) {
+        NSString *stamped = [NSString stringWithFormat:@"%@ %@\n",
+                             [NSDate date], line];
+        NSData *data = [stamped dataUsingEncoding:NSUTF8StringEncoding];
+        write(fd, data.bytes, data.length);
+        close(fd);
+    }
+}
+
+// Đường dẫn hợp lệ: tuyệt đối, không "..", không phải gốc hệ thống trần.
+static BOOL TPValidPath(NSString *path) {
+    if (path.length < 2 || ![path hasPrefix:@"/"]) return NO;
+    if ([path containsString:@".."]) return NO;
+    if ([path containsString:@"\n"]) return NO;
+    NSArray<NSString *> *forbidden = @[@"/", @"/System", @"/usr/lib", @"/bin", @"/sbin"];
+    for (NSString *bad in forbidden) {
+        if ([path isEqualToString:bad]) return NO;
+    }
+    return YES;
+}
+
+static BOOL TPMakeParentDirs(NSString *path) {
+    NSString *parent = path.stringByDeletingLastPathComponent;
+    if (parent.length == 0) return YES;
+    NSError *error = nil;
+    BOOL ok = [[NSFileManager defaultManager] createDirectoryAtPath:parent
+                                        withIntermediateDirectories:YES
+                                                         attributes:nil
+                                                              error:&error];
+    if (!ok) fprintf(stderr, "Khong tao duoc thu muc cha %s: %s\n",
+                     parent.UTF8String, error.localizedDescription.UTF8String);
+    return ok;
+}
+
+static int TPCmdCopy(NSArray<NSString *> *args) {
+    if (args.count < 6) { fprintf(stderr, "copy thieu tham so\n"); return 2; }
+    NSString *src = args[1], *dst = args[2];
+    unsigned int mode = (unsigned int)[args[3] intValue];
+    int uid = [args[4] intValue];
+    int gid = [args[5] intValue];
+    if (!TPValidPath(src) || !TPValidPath(dst)) { fprintf(stderr, "Duong dan khong hop le\n"); return 2; }
+    if (!TPMakeParentDirs(dst)) return 1;
+    NSData *data = [NSData dataWithContentsOfFile:src];
+    if (!data) { fprintf(stderr, "Khong doc duoc %s\n", src.UTF8String); return 1; }
+    NSString *tmp = [dst stringByAppendingString:@".tp-tmp"];
+    if (![data writeToFile:tmp atomically:NO]) {
+        fprintf(stderr, "Khong ghi duoc %s\n", tmp.UTF8String);
+        return 1;
+    }
+    if (rename([tmp fileSystemRepresentation], [dst fileSystemRepresentation]) != 0) {
+        fprintf(stderr, "Khong doi ten duoc sang %s: %s\n", dst.UTF8String, strerror(errno));
+        unlink([tmp fileSystemRepresentation]);
+        return 1;
+    }
+    if (mode > 0) chmod([dst fileSystemRepresentation], (mode_t)mode);
+    if (uid >= 0 || gid >= 0) {
+        chown([dst fileSystemRepresentation],
+              uid >= 0 ? (uid_t)uid : (uid_t)-1,
+              gid >= 0 ? (gid_t)gid : (gid_t)-1);
+    }
+    TPHelperLog(@"copy %@ -> %@ mode %o uid %d gid %d", src, dst, mode, uid, gid);
+    return 0;
+}
+
+static int TPCmdMkdir(NSArray<NSString *> *args) {
+    if (args.count < 5) return 2;
+    NSString *path = args[1];
+    unsigned int mode = (unsigned int)[args[2] intValue];
+    int uid = [args[3] intValue];
+    int gid = [args[4] intValue];
+    if (!TPValidPath(path)) return 2;
+    NSError *error = nil;
+    if (![[NSFileManager defaultManager] createDirectoryAtPath:path
+                                   withIntermediateDirectories:YES
+                                                    attributes:nil
+                                                         error:&error]) {
+        fprintf(stderr, "Khong tao duoc %s: %s\n", path.UTF8String, error.localizedDescription.UTF8String);
+        return 1;
+    }
+    if (mode > 0) chmod([path fileSystemRepresentation], (mode_t)mode);
+    if (uid >= 0 || gid >= 0) {
+        chown([path fileSystemRepresentation],
+              uid >= 0 ? (uid_t)uid : (uid_t)-1,
+              gid >= 0 ? (gid_t)gid : (gid_t)-1);
+    }
+    TPHelperLog(@"mkdir %@ mode %o", path, mode);
+    return 0;
+}
+
+static int TPCmdSymlink(NSArray<NSString *> *args) {
+    if (args.count < 3) return 2;
+    NSString *path = args[1], *target = args[2];
+    if (!TPValidPath(path) || target.length == 0 || [target containsString:@"\n"]) return 2;
+    if (!TPMakeParentDirs(path)) return 1;
+    unlink([path fileSystemRepresentation]);
+    if (symlink([target fileSystemRepresentation], [path fileSystemRepresentation]) != 0) {
+        fprintf(stderr, "Khong tao duoc symlink %s: %s\n", path.UTF8String, strerror(errno));
+        return 1;
+    }
+    TPHelperLog(@"symlink %@ -> %@", path, target);
+    return 0;
+}
+
+static int TPCmdRemove(NSArray<NSString *> *args) {
+    if (args.count < 2) return 2;
+    NSString *path = args[1];
+    if (!TPValidPath(path)) return 2;
+    // Chỉ xoá file/symlink/thư mục rỗng — không rm -rf đệ quy qua helper.
+    struct stat st;
+    if (lstat([path fileSystemRepresentation], &st) != 0) return 0;
+    int result = S_ISDIR(st.st_mode) ? rmdir([path fileSystemRepresentation])
+                                     : unlink([path fileSystemRepresentation]);
+    if (result != 0) {
+        fprintf(stderr, "Khong xoa duoc %s: %s\n", path.UTF8String, strerror(errno));
+        return 1;
+    }
+    TPHelperLog(@"remove %@", path);
+    return 0;
+}
+
+static int TPCmdListDir(NSArray<NSString *> *args) {
+    if (args.count < 2) return 2;
+    NSString *path = args[1];
+    if (!TPValidPath(path)) return 2;
+    NSError *error = nil;
+    NSArray<NSString *> *names = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:path error:&error];
+    if (!names) {
+        fprintf(stderr, "Khong doc duoc thu muc %s: %s\n", path.UTF8String, error.localizedDescription.UTF8String);
+        return 1;
+    }
+    for (NSString *name in names) {
+        printf("%s\n", name.UTF8String);
+    }
+    return 0;
+}
+
+static int TPRunProgram(NSString *program, NSArray<NSString *> *arguments) {
+    NSMutableArray<NSString *> *all = [NSMutableArray arrayWithObject:program];
+    [all addObjectsFromArray:arguments];
+    char **argv = calloc(all.count + 1, sizeof(char *));
+    for (NSUInteger i = 0; i < all.count; i++) {
+        argv[i] = strdup([all[i] fileSystemRepresentation]);
+    }
+    pid_t pid = 0;
+    int spawnResult = posix_spawn(&pid, [program fileSystemRepresentation], NULL, NULL, argv, environ);
+    for (NSUInteger i = 0; i < all.count; i++) free(argv[i]);
+    free(argv);
+    if (spawnResult != 0) {
+        fprintf(stderr, "Khong chay duoc %s: %d\n", program.UTF8String, spawnResult);
+        return 126;
+    }
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0) {
+        if (errno != EINTR) break;
+    }
+    if (WIFEXITED(status)) return WEXITSTATUS(status);
+    return 125;
+}
+
+static int TPCmdRunScript(NSArray<NSString *> *args) {
+    if (args.count < 3) return 2;
+    NSString *script = args[1];
+    NSString *argument = args[2];
+    if (!TPValidPath(script)) return 2;
+    // Chỉ chạy script cài đặt đúng tên, và tham số thuộc tập cố định của dpkg.
+    NSString *base = script.lastPathComponent;
+    NSArray<NSString *> *allowedNames = @[@"preinst", @"postinst", @"prerm", @"postrm"];
+    BOOL nameOK = NO;
+    for (NSString *name in allowedNames) {
+        if ([base isEqualToString:name] || [base hasSuffix:[@"." stringByAppendingString:name]]) nameOK = YES;
+    }
+    NSArray<NSString *> *allowedArgs = @[@"install", @"configure", @"upgrade", @"remove", @"purge", @"abort-upgrade", @"abort-install", @"abort-remove", @"abort-deconfigure", @"failed-upgrade", @"disappear"];
+    if (!nameOK || ![allowedArgs containsObject:argument]) {
+        fprintf(stderr, "Script/tham so khong nam trong danh sach cho phep\n");
+        return 2;
+    }
+    chmod([script fileSystemRepresentation], 0755);
+    TPHelperLog(@"run-script %@ %@", script, argument);
+    // Script maintainer thường có shebang; chạy trực tiếp, lỗi exec thì qua /bin/sh.
+    int code = TPRunProgram(script, @[argument]);
+    if (code == 126) {
+        NSString *shell = @"/bin/sh";
+        if (access("/var/jb/bin/sh", X_OK) == 0) shell = @"/var/jb/bin/sh";
+        code = TPRunProgram(shell, @[script, argument]);
+    }
+    TPHelperLog(@"run-script %@ %@ xong, ma %d", script, argument, code);
+    return code;
+}
+
+static int TPCmdUICache(NSArray<NSString *> *args) {
+    NSString *uicache = nil;
+    for (NSString *candidate in @[@"/var/jb/usr/bin/uicache", @"/usr/bin/uicache"]) {
+        if (access([candidate fileSystemRepresentation], X_OK) == 0) { uicache = candidate; break; }
+    }
+    if (!uicache) { fprintf(stderr, "Khong thay uicache\n"); return 1; }
+    int code = 1;
+    if (args.count >= 2 && TPValidPath(args[1])) {
+        code = TPRunProgram(uicache, @[@"-p", args[1]]);
+        TPHelperLog(@"uicache -p %@ -> %d", args[1], code);
+    }
+    if (code != 0) {
+        code = TPRunProgram(uicache, @[@"-a"]);
+        TPHelperLog(@"uicache -a -> %d", code);
+    }
+    return code;
+}
+
+static int TPCmdFlushPrefs(void) {
+    // cfprefsd giữ cache prefs trong RAM; giết nó để lần đọc sau lấy file mới.
+    NSString *killall = nil;
+    for (NSString *candidate in @[@"/var/jb/usr/bin/killall", @"/usr/bin/killall"]) {
+        if (access([candidate fileSystemRepresentation], X_OK) == 0) { killall = candidate; break; }
+    }
+    int code = 1;
+    if (killall) code = TPRunProgram(killall, @[@"-9", @"cfprefsd"]);
+    TPHelperLog(@"flush-prefs (killall cfprefsd) -> %d", code);
+    // cfprefsd không chạy thì coi như đã sạch cache.
+    return 0;
+}
+
+static void TPSearchRecursive(NSString *dir, NSString *fileName, NSUInteger maxResults,
+                              NSMutableArray<NSString *> *results, int depth) {
+    if (results.count >= maxResults || depth > 8) return;
+    DIR *handle = opendir([dir fileSystemRepresentation]);
+    if (!handle) return;
+    struct dirent *entry = NULL;
+    while ((entry = readdir(handle)) != NULL) {
+        if (results.count >= maxResults) break;
+        NSString *name = [NSString stringWithUTF8String:entry->d_name];
+        if ([name isEqualToString:@"."] || [name isEqualToString:@".."]) continue;
+        // Bỏ qua vùng snapshot/hệ thống nặng và không liên quan.
+        if ([name isEqualToString:@"snapshots"] || [name isEqualToString:@"MobileSoftwareUpdate"]) continue;
+        NSString *full = [dir stringByAppendingPathComponent:name];
+        struct stat st;
+        if (lstat([full fileSystemRepresentation], &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) {
+            TPSearchRecursive(full, fileName, maxResults, results, depth + 1);
+        } else if ([name isEqualToString:fileName]) {
+            [results addObject:full];
+        }
+    }
+    closedir(handle);
+}
+
+static int TPCmdSearch(NSArray<NSString *> *args) {
+    if (args.count < 3) return 2;
+    NSString *fileName = args[1];
+    NSUInteger maxResults = (NSUInteger)[args[2] integerValue];
+    if (fileName.length == 0 || [fileName containsString:@"/"] || maxResults == 0 || maxResults > 200) return 2;
+    NSArray<NSString *> *roots = @[
+        @"/var/jb/Library", @"/var/jb/Applications", @"/Library", @"/Applications",
+        @"/var/mobile/Documents", @"/var/mobile/Downloads", @"/var/mobile/Library",
+        @"/var/mobile/Media",
+    ];
+    NSMutableArray<NSString *> *results = [NSMutableArray array];
+    for (NSString *root in roots) {
+        TPSearchRecursive(root, fileName, maxResults, results, 0);
+        if (results.count >= maxResults) break;
+    }
+    for (NSString *path in results) {
+        printf("%s\n", path.UTF8String);
+    }
+    TPHelperLog(@"search %@ -> %lu ket qua", fileName, (unsigned long)results.count);
+    return 0;
+}
+
+int main(int argc, const char *argv[]) {
+    @autoreleasepool {
+        // Setuid root: nâng euid lên 0 thật sự để ghi được vùng hệ thống.
+        setuid(0);
+        seteuid(0);
+        if (argc < 2) {
+            fprintf(stderr, "Thieu lenh\n");
+            return 2;
+        }
+        NSMutableArray<NSString *> *args = [NSMutableArray array];
+        for (int i = 1; i < argc; i++) {
+            [args addObject:[NSString stringWithUTF8String:argv[i]]];
+        }
+        NSString *command = args[0];
+        if ([command isEqualToString:@"ping"]) {
+            printf("OK uid=%d euid=%d\n", getuid(), geteuid());
+            return geteuid() == 0 ? 0 : 1;
+        }
+        if (geteuid() != 0) {
+            fprintf(stderr, "Helper chua co quyen root (euid=%d) — cai lai qua Sileo de postinst dat setuid.\n", geteuid());
+            return 1;
+        }
+        if ([command isEqualToString:@"copy"]) return TPCmdCopy(args);
+        if ([command isEqualToString:@"mkdir"]) return TPCmdMkdir(args);
+        if ([command isEqualToString:@"symlink"]) return TPCmdSymlink(args);
+        if ([command isEqualToString:@"remove"]) return TPCmdRemove(args);
+        if ([command isEqualToString:@"listdir"]) return TPCmdListDir(args);
+        if ([command isEqualToString:@"run-script"]) return TPCmdRunScript(args);
+        if ([command isEqualToString:@"uicache"]) return TPCmdUICache(args);
+        if ([command isEqualToString:@"flush-prefs"]) return TPCmdFlushPrefs();
+        if ([command isEqualToString:@"search"]) return TPCmdSearch(args);
+        fprintf(stderr, "Lenh khong duoc phep: %s\n", command.UTF8String);
+        return 2;
+    }
+}

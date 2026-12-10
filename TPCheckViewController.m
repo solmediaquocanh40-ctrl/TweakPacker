@@ -1,0 +1,396 @@
+#import "TPCheckViewController.h"
+#import "TPCheck.h"
+#import "TPBackupManager.h"
+#import "TPHelperClient.h"
+#import "TPTheme.h"
+#import "TPFormat.h"
+#import "TPLog.h"
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+
+@interface TPCheckViewController () <UIDocumentPickerDelegate>
+@property (nonatomic, strong) TPCheckResult *result;
+@property (nonatomic, copy) NSArray<TPBackupItem *> *khoItems;
+@property (nonatomic, assign) BOOL searchCancel;
+- (void)pickFileTapped;
+- (void)typePathTapped;
+- (void)exportReportTapped;
+- (void)openPathForMissing:(NSDictionary *)missing;
+- (void)searchMissing:(NSDictionary *)missing;
+@end
+
+@implementation TPCheckViewController
+
+- (instancetype)init {
+    self = [super initWithStyle:UITableViewStyleInsetGrouped];
+    if (self) {
+        self.title = @"Kiểm tra .deb";
+        self.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"Kiểm tra .deb"
+                                                        image:[UIImage systemImageNamed:@"checkmark.shield"]
+                                                          tag:2];
+        self.khoItems = @[];
+    }
+    return self;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    UIBarButtonItem *pick = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"folder"]
+                                                             style:UIBarButtonItemStylePlain
+                                                            target:self action:@selector(pickFileTapped)];
+    UIBarButtonItem *typePath = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"keyboard"]
+                                                                 style:UIBarButtonItemStylePlain
+                                                                target:self action:@selector(typePathTapped)];
+    self.navigationItem.rightBarButtonItems = @[pick, typePath];
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [TPTheme applyToTableView:self.tableView];
+    self.khoItems = [TPBackupManager allItems];
+    [self.tableView reloadData];
+}
+
+- (void)checkItem:(TPBackupItem *)item {
+    [self checkDebAtPath:item.debPath item:item];
+}
+
+- (void)checkDebAtPath:(NSString *)path item:(TPBackupItem *)item {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        TPCheckResult *result = [TPCheck checkDebAtPath:path item:item];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self.result = result;
+            [self.tableView reloadData];
+            [self.tableView setContentOffset:CGPointZero animated:YES];
+        });
+    });
+}
+
+- (void)pickFileTapped {
+    UTType *dataType = [UTType typeWithIdentifier:@"public.data"];
+    UIDocumentPickerViewController *picker =
+        [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[dataType]];
+    picker.delegate = self;
+    picker.allowsMultipleSelection = NO;
+    [self presentViewController:picker animated:YES completion:nil];
+}
+
+- (void)documentPicker:(UIDocumentPickerViewController *)controller
+    didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    NSURL *url = urls.firstObject;
+    if (!url) return;
+    [url startAccessingSecurityScopedResource];
+    // Chép vào thư mục tạm để đọc ổn định sau khi picker đóng.
+    NSString *tmp = [NSTemporaryDirectory() stringByAppendingPathComponent:url.lastPathComponent];
+    [[NSFileManager defaultManager] removeItemAtPath:tmp error:nil];
+    [[NSFileManager defaultManager] copyItemAtPath:url.path toPath:tmp error:nil];
+    [url stopAccessingSecurityScopedResource];
+    [self checkDebAtPath:tmp item:nil];
+}
+
+- (void)typePathTapped {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Nhập đường dẫn file .deb"
+                                                                   message:@"Dán đường dẫn đầy đủ, vd /var/mobile/Documents/TweakPacker/..."
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *textField) {
+        textField.placeholder = @"/var/mobile/.../file.deb";
+        textField.autocapitalizationType = UITextAutocapitalizationTypeNone;
+        textField.autocorrectionType = UITextAutocorrectionTypeNo;
+    }];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Kiểm tra" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        NSString *path = [alert.textFields.firstObject.text stringByTrimmingCharactersInSet:
+                          [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (path.length > 0) [self checkDebAtPath:path item:nil];
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)exportReportTapped {
+    if (!self.result) return;
+    NSString *fileName = [NSString stringWithFormat:@"KiemTra-%@-%@.txt",
+                          self.result.packageID, self.result.version];
+    NSString *path = [[TPBackupManager backupRoot] stringByAppendingPathComponent:fileName];
+    [[self.result reportText] writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    UIActivityViewController *share = [[UIActivityViewController alloc]
+                                       initWithActivityItems:@[[NSURL fileURLWithPath:path]]
+                                       applicationActivities:nil];
+    share.popoverPresentationController.sourceView = self.view;
+    share.popoverPresentationController.sourceRect = CGRectMake(self.view.bounds.size.width / 2.0,
+                                                                self.view.bounds.size.height / 2.0, 1, 1);
+    TPPresentDelayed(self, share);
+}
+
+- (void)openPathForMissing:(NSDictionary *)missing {
+    NSString *path = missing[@"path"] ?: @"";
+    // Mở thư mục cha gần nhất còn tồn tại.
+    NSString *target = path.stringByDeletingLastPathComponent;
+    NSFileManager *fm = [NSFileManager defaultManager];
+    while (target.length > 1 && ![fm fileExistsAtPath:target]) {
+        target = target.stringByDeletingLastPathComponent;
+    }
+    [TPOpenFolder presentFromViewController:self path:target anchorView:nil];
+}
+
+- (void)searchMissing:(NSDictionary *)missing {
+    NSString *fileName = missing[@"name"] ?: @"";
+    if (fileName.length == 0) return;
+    self.searchCancel = NO;
+    UIAlertController *searching = [UIAlertController
+        alertControllerWithTitle:@"Đang tìm trên máy…"
+                         message:[NSString stringWithFormat:@"Rà toàn bộ máy tìm %@", fileName]
+                  preferredStyle:UIAlertControllerStyleAlert];
+    [searching addAction:[UIAlertAction actionWithTitle:@"Dừng tìm" style:UIAlertActionStyleCancel
+                                                 handler:^(UIAlertAction *action) {
+        self.searchCancel = YES;
+    }]];
+    [self presentViewController:searching animated:YES completion:nil];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        __block BOOL cancel = NO;
+        // Cầu nối cờ huỷ: kiểm tra định kỳ qua block phụ.
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_BACKGROUND, 0), ^{
+            while (!cancel) {
+                if (self.searchCancel) cancel = YES;
+                [NSThread sleepForTimeInterval:0.1];
+            }
+        });
+        NSArray<NSString *> *found = [TPHelperClient searchDeviceForFileName:fileName
+                                                                  maxResults:50
+                                                                  cancelFlag:&cancel];
+        cancel = YES;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [searching dismissViewControllerAnimated:YES completion:^{
+                [self showSearchResults:found forMissing:missing];
+            }];
+        });
+    });
+}
+
+- (void)showSearchResults:(NSArray<NSString *> *)found forMissing:(NSDictionary *)missing {
+    if (found.count == 0) {
+        UIAlertController *alert = [UIAlertController
+            alertControllerWithTitle:@"Không tìm thấy"
+                             message:[NSString stringWithFormat:@"Đã rà toàn bộ máy, không thấy %@ ở đâu khác. Helper: %@",
+                                      missing[@"name"], [TPHelperClient helperStatusText]]
+                      preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+        [self presentViewController:alert animated:YES completion:nil];
+        return;
+    }
+    UIAlertController *sheet = [UIAlertController
+        alertControllerWithTitle:[NSString stringWithFormat:@"Tìm thấy %lu bản", (unsigned long)found.count]
+                         message:@"Chọn bản để bổ sung vào thư mục backup / mở đường dẫn"
+                  preferredStyle:UIAlertControllerStyleActionSheet];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    for (NSString *path in found) {
+        NSDictionary *attrs = [fm attributesOfItemAtPath:path error:nil];
+        NSString *detail = [NSString stringWithFormat:@"%@ · %@",
+                            TPSizeString([attrs[NSFileSize] unsignedLongLongValue]),
+                            TPDateTimeString(attrs[NSFileModificationDate])];
+        [sheet addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"%@\n%@", path, detail]
+                                                  style:UIAlertActionStyleDefault
+                                                handler:^(UIAlertAction *action) {
+            [self offerSupplementFromPath:path forMissing:missing];
+        }]];
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.sourceView = self.view;
+    sheet.popoverPresentationController.sourceRect = CGRectMake(self.view.bounds.size.width / 2.0,
+                                                                self.view.bounds.size.height / 2.0, 1, 1);
+    [self presentViewController:sheet animated:YES completion:nil];
+}
+
+- (void)offerSupplementFromPath:(NSString *)foundPath forMissing:(NSDictionary *)missing {
+    UIAlertController *alert = [UIAlertController
+        alertControllerWithTitle:@"Bổ sung file này?"
+                         message:[NSString stringWithFormat:@"Chép %@ về thư mục chứa bản backup đang kiểm tra.\n%@", missing[@"name"], foundPath]
+                  preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Mở đường dẫn" style:UIAlertActionStyleDefault
+                                            handler:^(UIAlertAction *action) {
+        [TPOpenFolder presentFromViewController:self
+                                           path:foundPath.stringByDeletingLastPathComponent
+                                     anchorView:nil];
+    }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Bổ sung vào bản backup" style:UIAlertActionStyleDefault
+                                            handler:^(UIAlertAction *action) {
+        NSString *destDir = self.result.debPath.stringByDeletingLastPathComponent;
+        NSString *dest = [destDir stringByAppendingPathComponent:missing[@"name"]];
+        NSError *error = nil;
+        [[NSFileManager defaultManager] removeItemAtPath:dest error:nil];
+        BOOL ok = [[NSFileManager defaultManager] copyItemAtPath:foundPath toPath:dest error:&error];
+        if (!ok) {
+            ok = [TPHelperClient copyFileAtPath:foundPath toPath:dest mode:0644 uid:501 gid:501 error:nil];
+        }
+        TPLog(@"Bo sung file thieu %@ tu %@ -> %@ (%@)", missing[@"name"], foundPath, dest, ok ? @"OK" : @"LOI");
+        UIAlertController *done = [UIAlertController
+            alertControllerWithTitle:ok ? @"Đã bổ sung" : @"Bổ sung thất bại"
+                             message:ok ? dest : (error.localizedDescription ?: @"Không chép được file.")
+                      preferredStyle:UIAlertControllerStyleAlert];
+        [done addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+        [self presentViewController:done animated:YES completion:nil];
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+#pragma mark - Bảng
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
+    return self.result ? 5 : 1;
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    if (!self.result) return (NSInteger)self.khoItems.count;
+    switch (section) {
+        case 0: return 1;
+        case 1: return (NSInteger)self.result.checklist.count;
+        case 2: return (NSInteger)MAX(self.result.missingFiles.count, 1);
+        case 3: return (NSInteger)MAX(self.result.warnings.count, 1);
+        default: return 1;
+    }
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+    if (!self.result) return @"Chọn file .deb trong kho backup, hoặc nút thư mục ở góc phải";
+    switch (section) {
+        case 0: return @"Kết quả";
+        case 1: return @"Checklist";
+        case 2: return @"File thiếu";
+        case 3: return @"Cảnh báo";
+        default: return @"Báo cáo";
+    }
+}
+
+- (UIColor *)colorForResult {
+    switch (self.result.color) {
+        case TPCheckColorGreen: return [UIColor colorWithRed:0.04 green:0.62 blue:0.35 alpha:1.0];
+        case TPCheckColorYellow: return [UIColor systemOrangeColor];
+        default: return [UIColor systemRedColor];
+    }
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    static NSString *reuseID = @"CheckCell";
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:reuseID];
+    if (!cell) {
+        cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:reuseID];
+    }
+    cell.accessoryView = nil;
+    cell.accessoryType = UITableViewCellAccessoryNone;
+    cell.textLabel.numberOfLines = 0;
+    cell.detailTextLabel.numberOfLines = 0;
+    for (UIView *subview in [cell.contentView.subviews copy]) {
+        if (subview.tag == 777) [subview removeFromSuperview];
+    }
+    if (!self.result) {
+        TPBackupItem *item = self.khoItems[(NSUInteger)indexPath.row];
+        cell.textLabel.text = item.displayName;
+        cell.detailTextLabel.text = [NSString stringWithFormat:@"%@ · %@ · %@",
+                                     item.version, item.sessionName,
+                                     item.hasPrefs ? @"có prefs" : @"thiếu prefs"];
+        cell.accessoryView = [TPSchemeUtil accessoryViewForScheme:item.scheme trailingSymbol:@"›"];
+        return cell;
+    }
+    if (indexPath.section == 0) {
+        cell.textLabel.text = [NSString stringWithFormat:@"%@ %@ — %ld%%",
+                               self.result.displayName, self.result.version, (long)self.result.percent];
+        cell.textLabel.font = [UIFont boldSystemFontOfSize:17];
+        cell.detailTextLabel.text = [NSString stringWithFormat:@"%@\n%@",
+                                     [self.result colorName], self.result.debPath.lastPathComponent];
+        cell.accessoryView = [TPSchemeUtil badgeViewForScheme:self.result.scheme];
+        UIProgressView *bar = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
+        bar.tag = 777;
+        bar.progress = (float)self.result.percent / 100.0f;
+        bar.progressTintColor = [self colorForResult];
+        bar.translatesAutoresizingMaskIntoConstraints = NO;
+        [cell.contentView addSubview:bar];
+        [NSLayoutConstraint activateConstraints:@[
+            [bar.leadingAnchor constraintEqualToAnchor:cell.contentView.leadingAnchor constant:16],
+            [bar.trailingAnchor constraintEqualToAnchor:cell.contentView.trailingAnchor constant:-16],
+            [bar.bottomAnchor constraintEqualToAnchor:cell.contentView.bottomAnchor constant:-8],
+            [bar.heightAnchor constraintEqualToConstant:8],
+        ]];
+        return cell;
+    }
+    if (indexPath.section == 1) {
+        NSDictionary *row = self.result.checklist[(NSUInteger)indexPath.row];
+        BOOL ok = [row[@"ok"] boolValue];
+        cell.textLabel.text = [NSString stringWithFormat:@"%@ %@", ok ? @"✓" : @"⚠", row[@"title"]];
+        cell.textLabel.textColor = ok ? [UIColor labelColor] : [UIColor systemOrangeColor];
+        cell.detailTextLabel.text = row[@"detail"];
+        return cell;
+    }
+    if (indexPath.section == 2) {
+        if (self.result.missingFiles.count == 0) {
+            cell.textLabel.text = @"Không thiếu file nào";
+            cell.detailTextLabel.text = nil;
+            return cell;
+        }
+        NSDictionary *missing = self.result.missingFiles[(NSUInteger)indexPath.row];
+        cell.textLabel.text = missing[@"name"];
+        cell.detailTextLabel.text = [NSString stringWithFormat:@"%@\n%@", missing[@"type"], missing[@"path"]];
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        return cell;
+    }
+    if (indexPath.section == 3) {
+        if (self.result.warnings.count == 0) {
+            cell.textLabel.text = @"Không có cảnh báo";
+            cell.detailTextLabel.text = nil;
+            return cell;
+        }
+        cell.textLabel.text = self.result.warnings[(NSUInteger)indexPath.row];
+        cell.textLabel.font = [UIFont systemFontOfSize:13];
+        cell.detailTextLabel.text = nil;
+        return cell;
+    }
+    cell.textLabel.text = @"Xuất báo cáo kiểm tra…";
+    cell.textLabel.textColor = [UIColor systemBlueColor];
+    cell.detailTextLabel.text = nil;
+    return cell;
+}
+
+- (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
+    if (self.result && indexPath.section == 0) return 92;
+    return UITableViewAutomaticDimension;
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if (!self.result) {
+        TPBackupItem *item = self.khoItems[(NSUInteger)indexPath.row];
+        if (item.archivePath.length > 0) {
+            UIAlertController *alert = [UIAlertController
+                alertControllerWithTitle:@"Bản backup dạng zip"
+                                 message:@"Mở qua tab Kho backup → Import để giải nén rồi kiểm tra từng tweak."
+                          preferredStyle:UIAlertControllerStyleAlert];
+            [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+            [self presentViewController:alert animated:YES completion:nil];
+            return;
+        }
+        [self checkItem:item];
+        return;
+    }
+    if (indexPath.section == 2 && self.result.missingFiles.count > 0) {
+        NSDictionary *missing = self.result.missingFiles[(NSUInteger)indexPath.row];
+        UIAlertController *sheet = [UIAlertController
+            alertControllerWithTitle:missing[@"name"]
+                             message:missing[@"path"]
+                      preferredStyle:UIAlertControllerStyleActionSheet];
+        [sheet addAction:[UIAlertAction actionWithTitle:@"Mở đường dẫn" style:UIAlertActionStyleDefault
+                                                handler:^(UIAlertAction *action) {
+            [self openPathForMissing:missing];
+        }]];
+        [sheet addAction:[UIAlertAction actionWithTitle:@"Tìm trên máy" style:UIAlertActionStyleDefault
+                                                handler:^(UIAlertAction *action) {
+            [self searchMissing:missing];
+        }]];
+        [sheet addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
+        sheet.popoverPresentationController.sourceView = [tableView cellForRowAtIndexPath:indexPath];
+        [self presentViewController:sheet animated:YES completion:nil];
+        return;
+    }
+    if (indexPath.section == 4) {
+        [self exportReportTapped];
+    }
+}
+
+@end

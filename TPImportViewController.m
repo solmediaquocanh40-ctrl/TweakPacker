@@ -1,0 +1,839 @@
+#import "TPImportViewController.h"
+#import "TPArchive.h"
+#import "TPBackupManager.h"
+#import "TPCheck.h"
+#import "TPConvert.h"
+#import "TPProgressHUD.h"
+#import "TPRestoreManager.h"
+#import "TPTheme.h"
+#import "TPFormat.h"
+#import "TPLog.h"
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+
+@interface TPImportViewController () <UIDocumentPickerDelegate>
+@property (nonatomic, copy) NSArray<TPBackupItem *> *items;
+@property (nonatomic, strong) NSMutableSet<NSString *> *selectedKeys;
+@property (nonatomic, assign) TPScheme targetScheme;
+@property (nonatomic, strong) UISegmentedControl *filterControl;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSNumber *> *perFileTarget;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSString *> *convertedPaths;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSArray<NSString *> *> *perFileWarnings;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSNumber *> *perFileCheckPercent;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSNumber *> *perFileCheckColor;
+@property (nonatomic, strong) UISegmentedControl *modeControl;
+@property (nonatomic, copy) NSString *sourceDescription;
+- (void)pickTapped;
+- (void)typePathTapped;
+- (void)restoreTapped;
+- (NSString *)keyForItem:(TPBackupItem *)item;
+@end
+
+@implementation TPImportViewController
+
+- (instancetype)init {
+    self = [super initWithStyle:UITableViewStyleInsetGrouped];
+    if (self) {
+        self.title = @"Import / Restore";
+        self.items = @[];
+        self.selectedKeys = [NSMutableSet set];
+        self.sourceDescription = @"";
+    }
+    return self;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    UIBarButtonItem *pick = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"folder"]
+                                                             style:UIBarButtonItemStylePlain
+                                                            target:self action:@selector(pickTapped)];
+    UIBarButtonItem *typePath = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"keyboard"]
+                                                                 style:UIBarButtonItemStylePlain
+                                                                target:self action:@selector(typePathTapped)];
+    self.navigationItem.rightBarButtonItems = @[pick, typePath];
+    // Dạng đích mặc định = dạng máy hiện tại; thẻ 2x2 ở đầu danh sách để đổi.
+    self.targetScheme = [TPSchemeUtil deviceScheme];
+    self.filterControl = [[UISegmentedControl alloc] initWithItems:@[@"Tất cả", @"Rootless", @"Roothide", @"Rootful"]];
+    self.filterControl.selectedSegmentIndex = 0;
+    [self.filterControl addTarget:self action:@selector(filterChanged) forControlEvents:UIControlEventValueChanged];
+    self.perFileTarget = [NSMutableDictionary dictionary];
+    self.convertedPaths = [NSMutableDictionary dictionary];
+    self.perFileWarnings = [NSMutableDictionary dictionary];
+    self.perFileCheckPercent = [NSMutableDictionary dictionary];
+    self.perFileCheckColor = [NSMutableDictionary dictionary];
+    self.modeControl = [[UISegmentedControl alloc] initWithItems:@[@"Tweak + prefs", @"Chỉ tweak", @"Chỉ prefs"]];
+    self.modeControl.selectedSegmentIndex = 0;
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [TPTheme applyToTableView:self.tableView];
+}
+
+- (NSString *)keyForItem:(TPBackupItem *)item {
+    return [NSString stringWithFormat:@"%@|%@|%@", item.packageID, item.version, item.debPath];
+}
+
+- (void)pickTapped {
+    UTType *dataType = [UTType typeWithIdentifier:@"public.data"];
+    UTType *folderType = [UTType typeWithIdentifier:@"public.folder"];
+    UIDocumentPickerViewController *picker =
+        [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[dataType, folderType]];
+    picker.delegate = self;
+    picker.allowsMultipleSelection = NO;
+    [self presentViewController:picker animated:YES completion:nil];
+}
+
+- (void)documentPicker:(UIDocumentPickerViewController *)controller
+    didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    NSURL *url = urls.firstObject;
+    if (!url) return;
+    [url startAccessingSecurityScopedResource];
+    BOOL isDir = NO;
+    [[NSFileManager defaultManager] fileExistsAtPath:url.path isDirectory:&isDir];
+    NSString *target = url.path;
+    if (!isDir) {
+        NSString *tmp = [NSTemporaryDirectory() stringByAppendingPathComponent:url.lastPathComponent];
+        [[NSFileManager defaultManager] removeItemAtPath:tmp error:nil];
+        [[NSFileManager defaultManager] copyItemAtPath:url.path toPath:tmp error:nil];
+        target = tmp;
+    }
+    [url stopAccessingSecurityScopedResource];
+    [self importPath:target];
+}
+
+- (void)typePathTapped {
+    UIAlertController *alert = [UIAlertController
+        alertControllerWithTitle:@"Nhập đường dẫn import"
+                         message:@"File .deb, thư mục backup, hoặc file .zip/.tar.gz"
+                  preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *textField) {
+        textField.placeholder = @"/var/mobile/...";
+        textField.autocapitalizationType = UITextAutocapitalizationTypeNone;
+        textField.autocorrectionType = UITextAutocorrectionTypeNo;
+    }];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Mở" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        NSString *path = [alert.textFields.firstObject.text stringByTrimmingCharactersInSet:
+                          [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (path.length > 0) [self importPath:path];
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)importPath:(NSString *)path {
+    TPProgressHUD *hud = [TPProgressHUD showInView:self.view title:@"Đang đọc file import…"];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSString *errorMessage = nil;
+        NSArray<TPBackupItem *> *items = [self scanImportPath:path error:&errorMessage];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [hud dismiss];
+            if (items.count == 0) {
+                UIAlertController *alert = [UIAlertController
+                    alertControllerWithTitle:@"Không thấy tweak nào để restore"
+                                     message:errorMessage ?: @"File/thư mục không chứa .deb hoặc manifest hợp lệ."
+                              preferredStyle:UIAlertControllerStyleAlert];
+                [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+                [self presentViewController:alert animated:YES completion:nil];
+                return;
+            }
+            self.items = items;
+            self.sourceDescription = path.lastPathComponent;
+            [self.selectedKeys removeAllObjects];
+            [self resetPerFileState];
+            for (TPBackupItem *item in items) {
+                [self.selectedKeys addObject:[self keyForItem:item]];
+            }
+            [self.tableView reloadData];
+        });
+    });
+}
+
+// Quét đường dẫn import thành danh sách item (giải nén zip/tar vào thư mục tạm).
+- (NSArray<TPBackupItem *> *)scanImportPath:(NSString *)path error:(NSString **)errorMessage {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    BOOL isDir = NO;
+    if (![fm fileExistsAtPath:path isDirectory:&isDir]) {
+        if (errorMessage) *errorMessage = [NSString stringWithFormat:@"Không thấy đường dẫn: %@", path];
+        return @[];
+    }
+    NSString *lower = path.lowercaseString;
+    if (isDir) {
+        // Thư mục có thể là 1 đợt backup (manifest ngay trong) hoặc kho nhiều đợt.
+        NSArray<TPBackupItem *> *items = [TPBackupManager itemsInDirectory:path.stringByDeletingLastPathComponent];
+        NSMutableArray<TPBackupItem *> *filtered = [NSMutableArray array];
+        for (TPBackupItem *item in items) {
+            if ([item.sessionDirectory isEqualToString:path] ||
+                [item.sessionName isEqualToString:path.lastPathComponent]) {
+                [filtered addObject:item];
+            }
+        }
+        if (filtered.count > 0) return [filtered copy];
+        return [TPBackupManager itemsInDirectory:path];
+    }
+    if ([lower hasSuffix:@".zip"] || [lower hasSuffix:@".tar.gz"] ||
+        [lower hasSuffix:@".tgz"] || [lower hasSuffix:@".tar"]) {
+        NSString *dest = [NSTemporaryDirectory() stringByAppendingPathComponent:
+                          [NSString stringWithFormat:@"tp-import-%@", [[NSUUID UUID] UUIDString]]];
+        NSString *extractError = nil;
+        BOOL ok = NO;
+        if ([lower hasSuffix:@".zip"]) {
+            ok = [TPArchive unzipAtPath:path toDirectory:dest password:nil error:&extractError];
+            if (!ok) {
+                // Có thể zip đặt mật khẩu: hỏi người dùng ở luồng chính.
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    [self promptZipPasswordForPath:path];
+                });
+                if (errorMessage) *errorMessage = extractError;
+                return @[];
+            }
+        } else {
+            ok = [TPArchive untarAtPath:path toDirectory:dest error:&extractError];
+        }
+        if (!ok) {
+            if (errorMessage) *errorMessage = extractError ?: @"Giải nén thất bại.";
+            return @[];
+        }
+        NSArray<TPBackupItem *> *items = [TPBackupManager itemsInDirectory:dest];
+        if (items.count == 0) {
+            // Zip chứa thẳng .deb không manifest: quét đệ quy file .deb.
+            items = [self scanDebFilesRecursively:dest];
+        }
+        return items;
+    }
+    if ([lower hasSuffix:@".deb"]) {
+        return [self scanDebFilesRecursively:path.stringByDeletingLastPathComponent
+                                onlyFile:path.lastPathComponent];
+    }
+    if (errorMessage) *errorMessage = @"Định dạng chưa hỗ trợ. Nhận: .deb, thư mục, .zip, .tar.gz.";
+    return @[];
+}
+
+- (void)promptZipPasswordForPath:(NSString *)path {
+    UIAlertController *alert = [UIAlertController
+        alertControllerWithTitle:@"Zip có mật khẩu?"
+                         message:@"Nhập mật khẩu của file zip để mở."
+                  preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *textField) {
+        textField.placeholder = @"Mật khẩu zip";
+        textField.secureTextEntry = YES;
+    }];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Mở" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        NSString *password = alert.textFields.firstObject.text ?: @"";
+        NSString *dest = [NSTemporaryDirectory() stringByAppendingPathComponent:
+                          [NSString stringWithFormat:@"tp-import-%@", [[NSUUID UUID] UUIDString]]];
+        NSString *extractError = nil;
+        if ([TPArchive unzipAtPath:path toDirectory:dest password:password error:&extractError]) {
+            NSArray<TPBackupItem *> *items = [TPBackupManager itemsInDirectory:dest];
+            if (items.count == 0) items = [self scanDebFilesRecursively:dest];
+            self.items = items;
+            self.sourceDescription = path.lastPathComponent;
+            [self.selectedKeys removeAllObjects];
+            [self resetPerFileState];
+            for (TPBackupItem *item in items) [self.selectedKeys addObject:[self keyForItem:item]];
+            [self.tableView reloadData];
+        } else {
+            UIAlertController *fail = [UIAlertController
+                alertControllerWithTitle:@"Không mở được zip"
+                                 message:extractError ?: @"Sai mật khẩu hoặc file hỏng."
+                          preferredStyle:UIAlertControllerStyleAlert];
+            [fail addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+            [self presentViewController:fail animated:YES completion:nil];
+        }
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (NSArray<TPBackupItem *> *)scanDebFilesRecursively:(NSString *)directory {
+    return [self scanDebFilesRecursively:directory onlyFile:nil];
+}
+
+- (NSArray<TPBackupItem *> *)scanDebFilesRecursively:(NSString *)directory onlyFile:(NSString *)onlyFile {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSMutableArray<TPBackupItem *> *items = [NSMutableArray array];
+    NSDirectoryEnumerator *enumerator = [fm enumeratorAtPath:directory];
+    NSString *relative = nil;
+    while ((relative = [enumerator nextObject]) != nil) {
+        if (![relative.lowercaseString hasSuffix:@".deb"]) continue;
+        if (onlyFile && ![relative.lastPathComponent isEqualToString:onlyFile]) continue;
+        NSString *full = [directory stringByAppendingPathComponent:relative];
+        // Dùng lại đường legacy của kho: đặt tạm vào itemsInDirectory theo thư mục cha.
+        NSArray<TPBackupItem *> *found = [TPBackupManager itemsInDirectory:full.stringByDeletingLastPathComponent];
+        for (TPBackupItem *item in found) {
+            if ([item.debPath isEqualToString:full]) {
+                BOOL duplicate = NO;
+                for (TPBackupItem *existing in items) {
+                    if ([existing.debPath isEqualToString:item.debPath]) duplicate = YES;
+                }
+                if (!duplicate) [items addObject:item];
+            }
+        }
+        if (onlyFile) break;
+    }
+    return [items copy];
+}
+
+#pragma mark - Restore
+
+- (TPScheme)selectedConvertScheme {
+    return self.targetScheme;
+}
+
+- (void)resetPerFileState {
+    [self.perFileTarget removeAllObjects];
+    [self.convertedPaths removeAllObjects];
+    [self.perFileWarnings removeAllObjects];
+    [self.perFileCheckPercent removeAllObjects];
+    [self.perFileCheckColor removeAllObjects];
+}
+
+- (void)filterChanged {
+    [self.tableView reloadData];
+}
+
+- (NSArray<TPBackupItem *> *)visibleItems {
+    TPScheme filter = TPSchemeUnknown;
+    switch (self.filterControl.selectedSegmentIndex) {
+        case 1: filter = TPSchemeRootless; break;
+        case 2: filter = TPSchemeRoothide; break;
+        case 3: filter = TPSchemeRootful; break;
+        default: break;
+    }
+    if (filter == TPSchemeUnknown) return self.items;
+    NSMutableArray<TPBackupItem *> *visible = [NSMutableArray array];
+    for (TPBackupItem *item in self.items) {
+        if (item.scheme == filter) [visible addObject:item];
+    }
+    return [visible copy];
+}
+
+// Dạng đích riêng của 1 file: ưu tiên lựa chọn riêng, mặc định dạng đích chung.
+- (TPScheme)targetSchemeForItem:(TPBackupItem *)item {
+    NSNumber *override = self.perFileTarget[[self keyForItem:item]];
+    if (override) return (TPScheme)override.integerValue;
+    return self.targetScheme;
+}
+
+- (BOOL)itemNeedsConvert:(TPBackupItem *)item {
+    TPScheme target = [self targetSchemeForItem:item];
+    return target != TPSchemeUnknown && item.scheme != target;
+}
+
+// Convert thử 1 file ngay để xem trước cảnh báo + màu kiểm tra; gốc không bị sửa.
+- (void)previewConvertItem:(TPBackupItem *)item toScheme:(TPScheme)scheme completion:(void (^)(void))completion {
+    NSString *key = [self keyForItem:item];
+    self.perFileTarget[key] = @(scheme);
+    if (scheme == TPSchemeUnknown || item.scheme == scheme) {
+        [self.convertedPaths removeObjectForKey:key];
+        [self.perFileWarnings removeObjectForKey:key];
+        [self.perFileCheckPercent removeObjectForKey:key];
+        [self.perFileCheckColor removeObjectForKey:key];
+        if (completion) completion();
+        return;
+    }
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSString *converted = [NSTemporaryDirectory() stringByAppendingPathComponent:
+            [NSString stringWithFormat:@"%@_%@-%@.deb", item.packageID, item.version,
+             [TPSchemeUtil nameForScheme:scheme].lowercaseString]];
+        NSArray<NSString *> *warnings = nil;
+        NSString *convertError = nil;
+        BOOL ok = [TPConvert convertDebAtPath:item.debPath toScheme:scheme
+                                       toPath:converted warnings:&warnings error:&convertError];
+        TPCheckResult *check = ok ? [TPCheck checkDebAtPath:converted item:item] : nil;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (ok) {
+                self.convertedPaths[key] = converted;
+                self.perFileWarnings[key] = warnings ?: @[];
+                if (check) {
+                    self.perFileCheckPercent[key] = @(check.percent);
+                    self.perFileCheckColor[key] = @(check.color);
+                }
+            } else {
+                self.perFileWarnings[key] = @[convertError ?: @"Convert thất bại"];
+                self.perFileCheckColor[key] = @(2);
+                self.perFileCheckPercent[key] = @0;
+            }
+            [self.tableView reloadData];
+            if (completion) completion();
+        });
+    });
+}
+
+- (void)convertAllMismatched {
+    NSMutableArray<TPBackupItem *> *mismatched = [NSMutableArray array];
+    for (TPBackupItem *item in self.items) {
+        if ([self itemNeedsConvert:item]) [mismatched addObject:item];
+    }
+    if (mismatched.count == 0) return;
+    __block NSUInteger remaining = mismatched.count;
+    for (TPBackupItem *item in mismatched) {
+        [self previewConvertItem:item toScheme:self.targetScheme completion:^{
+            remaining--;
+            if (remaining == 0) [self.tableView reloadData];
+        }];
+    }
+}
+
+- (void)showPerFileConvertSelector:(TPBackupItem *)item {
+    UIAlertController *sheet = [UIAlertController
+        alertControllerWithTitle:[NSString stringWithFormat:@"Convert riêng: %@", item.displayName]
+                         message:[NSString stringWithFormat:@"Dạng nguồn: %@ · dạng đích chung: %@",
+                                  [TPSchemeUtil nameForScheme:item.scheme],
+                                  [TPSchemeUtil nameForScheme:self.targetScheme]]
+                  preferredStyle:UIAlertControllerStyleActionSheet];
+    NSArray<NSNumber *> *schemes = @[@(TPSchemeRootless), @(TPSchemeRoothide), @(TPSchemeRootful), @(TPSchemeUnknown)];
+    for (NSNumber *schemeNumber in schemes) {
+        TPScheme scheme = (TPScheme)schemeNumber.integerValue;
+        NSString *title = scheme == TPSchemeUnknown ? @"Giữ nguyên" : [TPSchemeUtil nameForScheme:scheme];
+        if (scheme == [self targetSchemeForItem:item]) title = [title stringByAppendingString:@" ✓"];
+        [sheet addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault
+                                                handler:^(UIAlertAction *action) {
+            [self previewConvertItem:item toScheme:scheme completion:nil];
+        }]];
+    }
+    NSString *key = [self keyForItem:item];
+    BOOL selected = [self.selectedKeys containsObject:key];
+    [sheet addAction:[UIAlertAction actionWithTitle:selected ? @"Bỏ chọn restore" : @"Chọn restore"
+                                              style:UIAlertActionStyleDefault
+                                            handler:^(UIAlertAction *action) {
+        if (selected) [self.selectedKeys removeObject:key];
+        else [self.selectedKeys addObject:key];
+        [self.tableView reloadData];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.sourceView = self.view;
+    sheet.popoverPresentationController.sourceRect = CGRectMake(self.view.bounds.size.width / 2.0,
+                                                                self.view.bounds.size.height / 2.0, 1, 1);
+    [self presentViewController:sheet animated:YES completion:nil];
+}
+
+- (void)restoreTapped {
+    NSMutableArray<TPBackupItem *> *targets = [NSMutableArray array];
+    for (TPBackupItem *item in self.items) {
+        if ([self.selectedKeys containsObject:[self keyForItem:item]]) [targets addObject:item];
+    }
+    if (targets.count == 0) return;
+    NSMutableString *message = [NSMutableString stringWithFormat:
+        @"Restore %lu tweak từ %@?\nConvert: %@ · Chế độ: %@",
+        (unsigned long)targets.count, self.sourceDescription,
+        [TPSchemeUtil nameForScheme:self.targetScheme],
+        [self.modeControl titleForSegmentAtIndex:(NSUInteger)self.modeControl.selectedSegmentIndex]];
+    for (TPBackupItem *item in targets) {
+        for (NSString *warning in [TPRestoreManager warningsForItem:item]) {
+            [message appendFormat:@"\n• %@: %@", item.displayName, warning];
+        }
+        NSArray<NSString *> *blocking = [TPRestoreManager blockingProblemsForItem:item];
+        for (NSString *problem in blocking) {
+            [message appendFormat:@"\n✗ %@: %@", item.displayName, problem];
+        }
+    }
+    UIAlertController *confirm = [UIAlertController alertControllerWithTitle:@"Xác nhận restore"
+                                                                     message:[message copy]
+                                                              preferredStyle:UIAlertControllerStyleAlert];
+    [confirm addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
+    [confirm addAction:[UIAlertAction actionWithTitle:@"Restore" style:UIAlertActionStyleDefault
+                                              handler:^(UIAlertAction *action) {
+        [self runRestoreWithTargets:[targets copy]];
+    }]];
+    [self presentViewController:confirm animated:YES completion:nil];
+}
+
+- (void)runRestoreWithTargets:(NSArray<TPBackupItem *> *)targets {
+    TPProgressHUD *hud = [TPProgressHUD showInView:self.view title:@"Đang restore…"];
+    TPScheme convertScheme = self.targetScheme;
+    NSInteger mode = self.modeControl.selectedSegmentIndex;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSMutableArray<NSString *> *done = [NSMutableArray array];
+        NSString *failure = nil;
+        NSUInteger index = 0;
+        for (TPBackupItem *item in targets) {
+            NSUInteger current = index;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [hud updateWithStep:[NSString stringWithFormat:@"%@ (%lu/%lu)",
+                                     item.displayName, (unsigned long)(current + 1),
+                                     (unsigned long)targets.count]
+                           fraction:(float)current / (float)targets.count];
+            });
+            TPBackupItem *workItem = item;
+            // Convert từng file nếu dạng đích riêng khác dạng nguồn; file gốc không bị sửa.
+            TPScheme itemTarget = [self targetSchemeForItem:item];
+            NSString *previewPath = self.convertedPaths[[self keyForItem:item]];
+            if (previewPath.length > 0 && itemTarget != TPSchemeUnknown && item.scheme != itemTarget) {
+                TPBackupItem *copy = [[TPBackupItem alloc] init];
+                copy.sessionName = item.sessionName;
+                copy.sessionRoot = item.sessionRoot;
+                copy.date = item.date;
+                copy.packageID = item.packageID;
+                copy.displayName = item.displayName;
+                copy.version = item.version;
+                copy.author = item.author;
+                copy.debPath = previewPath;
+                copy.prefsBackups = item.prefsBackups;
+                copy.dataBackups = item.dataBackups;
+                copy.fileList = item.fileList;
+                copy.dependsRaw = item.dependsRaw;
+                copy.scriptNames = item.scriptNames;
+                copy.scheme = itemTarget;
+                copy.convertWarnings = self.perFileWarnings[[self keyForItem:item]] ?: @[];
+                workItem = copy;
+            } else if (itemTarget != TPSchemeUnknown && item.scheme != itemTarget) {
+                convertScheme = itemTarget;
+                NSString *converted = [NSTemporaryDirectory() stringByAppendingPathComponent:
+                    [NSString stringWithFormat:@"%@_%@-%@.deb", item.packageID, item.version,
+                     [TPSchemeUtil nameForScheme:convertScheme].lowercaseString]];
+                NSArray<NSString *> *warnings = nil;
+                NSString *convertError = nil;
+                if (![TPConvert convertDebAtPath:item.debPath toScheme:convertScheme
+                                          toPath:converted warnings:&warnings error:&convertError]) {
+                    failure = [NSString stringWithFormat:@"%@: convert thất bại — %@",
+                               item.displayName, convertError ?: @"lỗi không rõ"];
+                    break;
+                }
+                TPBackupItem *copy = [[TPBackupItem alloc] init];
+                copy.sessionName = item.sessionName;
+                copy.sessionRoot = item.sessionRoot;
+                copy.date = item.date;
+                copy.packageID = item.packageID;
+                copy.displayName = item.displayName;
+                copy.version = item.version;
+                copy.author = item.author;
+                copy.debPath = converted;
+                copy.prefsBackups = item.prefsBackups;
+                copy.dataBackups = item.dataBackups;
+                copy.fileList = item.fileList;
+                copy.dependsRaw = item.dependsRaw;
+                copy.scriptNames = item.scriptNames;
+                copy.scheme = convertScheme;
+                copy.convertWarnings = warnings;
+                workItem = copy;
+            }
+            NSString *errorMessage = nil;
+            BOOL ok = NO;
+            if (mode == 2) {
+                ok = [TPRestoreManager restorePrefsOnly:workItem error:&errorMessage];
+            } else if (mode == 1) {
+                ok = [TPRestoreManager restoreTweakOnly:workItem progress:nil error:&errorMessage];
+            } else {
+                ok = [TPRestoreManager restoreInApp:workItem progress:nil error:&errorMessage];
+            }
+            if (!ok) {
+                failure = [NSString stringWithFormat:@"%@: %@", item.displayName,
+                           errorMessage ?: @"lỗi không rõ"];
+                break; // Dừng ngay khi lỗi, không restore nửa vời tiếp.
+            }
+            [done addObject:[NSString stringWithFormat:@"%@ %@", item.displayName, item.version]];
+            index++;
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [hud dismiss];
+            NSMutableString *message = [NSMutableString string];
+            if (done.count > 0) {
+                [message appendFormat:@"Đã restore xong %lu tweak:\n%@",
+                 (unsigned long)done.count, [done componentsJoinedByString:@"\n"]];
+            }
+            if (failure) {
+                [message appendFormat:@"%@Dừng tại lỗi: %@\nCác tweak còn lại chưa restore.",
+                 done.count > 0 ? @"\n\n" : @"", failure];
+            }
+            if (message.length == 0) [message appendString:@"Không restore được tweak nào."];
+            [TPBackupManager recordHistoryAction:@"Import restore" packageID:@""
+                                              ok:failure == nil
+                                          detail:[NSString stringWithFormat:@"%lu xong%@",
+                                                  (unsigned long)done.count,
+                                                  failure ? [NSString stringWithFormat:@", dừng: %@", failure] : @""]];
+            UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Kết quả restore"
+                                                                           message:[message copy]
+                                                                    preferredStyle:UIAlertControllerStyleAlert];
+            if (done.count > 0) {
+                [alert addAction:[UIAlertAction actionWithTitle:@"Respring ngay" style:UIAlertActionStyleDefault
+                                                        handler:^(UIAlertAction *action) {
+                    [TPRestoreManager attemptRespring];
+                }]];
+            }
+            [alert addAction:[UIAlertAction actionWithTitle:@"Để sau" style:UIAlertActionStyleCancel handler:nil]];
+            [self presentViewController:alert animated:YES completion:nil];
+        });
+    });
+}
+
+#pragma mark - Bảng
+
+// Sections: 0 lọc dạng nguồn · 1 thẻ convert 2x2 + chế độ · 2 danh sách file
+//           3 tóm tắt/cảnh báo · 4 nút convert hàng loạt + restore
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
+    return self.items.count > 0 ? 5 : 1;
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    if (self.items.count == 0) return 1;
+    switch (section) {
+        case 0: return 1;
+        case 1: return 3; // thẻ 2x2 (2 hàng) + chế độ restore
+        case 2: return (NSInteger)MAX([self visibleItems].count, 1);
+        case 3: return 2; // tóm tắt + cảnh báo
+        default: return 2; // convert tất cả + restore
+    }
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+    if (self.items.count == 0) return @"Import";
+    switch (section) {
+        case 0: return @"Lọc theo dạng nguồn";
+        case 1: return [NSString stringWithFormat:@"Convert về dạng máy (máy hiện tại: %@)",
+                        [TPSchemeUtil nameForScheme:[TPSchemeUtil deviceScheme]]];
+        case 2: return [NSString stringWithFormat:@"Danh sách từ %@ — chạm file lệch dạng để chọn convert riêng",
+                        self.sourceDescription];
+        case 3: return @"Tóm tắt";
+        default: return nil;
+    }
+}
+
+- (UIButton *)schemeCardButton:(TPScheme)scheme title:(NSString *)title {
+    UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
+    BOOL active = self.targetScheme == scheme;
+    [button setTitle:title forState:UIControlStateNormal];
+    button.titleLabel.font = [UIFont boldSystemFontOfSize:15];
+    button.layer.cornerRadius = 12;
+    button.layer.borderWidth = 1.5;
+    if (active) {
+        button.backgroundColor = [UIColor colorWithRed:0.04 green:0.62 blue:0.35 alpha:1.0];
+        [button setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+        button.layer.borderColor = button.backgroundColor.CGColor;
+    } else {
+        button.backgroundColor = [UIColor secondarySystemBackgroundColor];
+        [button setTitleColor:[UIColor labelColor] forState:UIControlStateNormal];
+        button.layer.borderColor = [UIColor separatorColor].CGColor;
+    }
+    button.tag = 1000 + scheme;
+    [button addTarget:self action:@selector(targetSchemeCardTapped:) forControlEvents:UIControlEventTouchUpInside];
+    return button;
+}
+
+- (void)targetSchemeCardTapped:(UIButton *)sender {
+    self.targetScheme = (TPScheme)(sender.tag - 1000);
+    // Đổi dạng đích chung: xoá bản convert xem trước cũ, giữ lựa chọn riêng từng file.
+    [self.convertedPaths removeAllObjects];
+    [self.perFileCheckPercent removeAllObjects];
+    [self.perFileCheckColor removeAllObjects];
+    [self.tableView reloadData];
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    static NSString *reuseID = @"ImportCell";
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:reuseID];
+    if (!cell) {
+        cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:reuseID];
+    }
+    cell.accessoryView = nil;
+    cell.accessoryType = UITableViewCellAccessoryNone;
+    cell.textLabel.numberOfLines = 0;
+    cell.detailTextLabel.numberOfLines = 0;
+    cell.textLabel.textColor = [UIColor labelColor];
+    cell.textLabel.textAlignment = NSTextAlignmentLeft;
+    for (UIView *subview in [cell.contentView.subviews copy]) {
+        if (subview.tag >= 888) [subview removeFromSuperview];
+    }
+    if (self.items.count == 0) {
+        cell.textLabel.text = @"Chọn file .deb, thư mục backup hoặc file .zip/.tar.gz";
+        cell.detailTextLabel.text = @"Nút thư mục ở góc phải, hoặc nhập đường dẫn bằng nút bàn phím. App hiện danh sách xem trước, không cài ngay.";
+        return cell;
+    }
+    if (indexPath.section == 0) {
+        self.filterControl.tag = 888;
+        self.filterControl.translatesAutoresizingMaskIntoConstraints = NO;
+        [cell.contentView addSubview:self.filterControl];
+        [NSLayoutConstraint activateConstraints:@[
+            [self.filterControl.leadingAnchor constraintEqualToAnchor:cell.contentView.leadingAnchor constant:16],
+            [self.filterControl.trailingAnchor constraintEqualToAnchor:cell.contentView.trailingAnchor constant:-16],
+            [self.filterControl.centerYAnchor constraintEqualToAnchor:cell.contentView.centerYAnchor],
+            [self.filterControl.heightAnchor constraintEqualToConstant:34],
+        ]];
+        cell.textLabel.text = nil;
+        cell.detailTextLabel.text = nil;
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        return cell;
+    }
+    if (indexPath.section == 1) {
+        cell.textLabel.text = nil;
+        cell.detailTextLabel.text = nil;
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        if (indexPath.row == 2) {
+            self.modeControl.tag = 888;
+            self.modeControl.translatesAutoresizingMaskIntoConstraints = NO;
+            [cell.contentView addSubview:self.modeControl];
+            [NSLayoutConstraint activateConstraints:@[
+                [self.modeControl.leadingAnchor constraintEqualToAnchor:cell.contentView.leadingAnchor constant:16],
+                [self.modeControl.trailingAnchor constraintEqualToAnchor:cell.contentView.trailingAnchor constant:-16],
+                [self.modeControl.centerYAnchor constraintEqualToAnchor:cell.contentView.centerYAnchor],
+                [self.modeControl.heightAnchor constraintEqualToConstant:34],
+            ]];
+            return cell;
+        }
+        // Thẻ convert lớn 2x2: hàng 0 = Giữ nguyên + Rootless, hàng 1 = Roothide + Rootful.
+        NSArray<NSNumber *> *rowSchemes = indexPath.row == 0
+            ? @[@(TPSchemeUnknown), @(TPSchemeRootless)]
+            : @[@(TPSchemeRoothide), @(TPSchemeRootful)];
+        UIStackView *stack = [[UIStackView alloc] init];
+        stack.axis = UILayoutConstraintAxisHorizontal;
+        stack.spacing = 10;
+        stack.distribution = UIStackViewDistributionFillEqually;
+        stack.tag = 889;
+        stack.translatesAutoresizingMaskIntoConstraints = NO;
+        for (NSNumber *schemeNumber in rowSchemes) {
+            TPScheme scheme = (TPScheme)schemeNumber.integerValue;
+            NSString *title = scheme == TPSchemeUnknown ? @"Giữ nguyên" : [TPSchemeUtil nameForScheme:scheme];
+            if (scheme == [TPSchemeUtil deviceScheme]) {
+                title = [title stringByAppendingString:@" (máy này)"];
+            }
+            [stack addArrangedSubview:[self schemeCardButton:scheme title:title]];
+        }
+        [cell.contentView addSubview:stack];
+        [NSLayoutConstraint activateConstraints:@[
+            [stack.leadingAnchor constraintEqualToAnchor:cell.contentView.leadingAnchor constant:16],
+            [stack.trailingAnchor constraintEqualToAnchor:cell.contentView.trailingAnchor constant:-16],
+            [stack.topAnchor constraintEqualToAnchor:cell.contentView.topAnchor constant:6],
+            [stack.bottomAnchor constraintEqualToAnchor:cell.contentView.bottomAnchor constant:-6],
+            [stack.heightAnchor constraintEqualToConstant:52],
+        ]];
+        return cell;
+    }
+    if (indexPath.section == 2) {
+        NSArray<TPBackupItem *> *visible = [self visibleItems];
+        if (visible.count == 0) {
+            cell.textLabel.text = @"Không có file nào thuộc dạng đang lọc";
+            cell.detailTextLabel.text = nil;
+            return cell;
+        }
+        TPBackupItem *item = visible[(NSUInteger)indexPath.row];
+        NSString *key = [self keyForItem:item];
+        BOOL selected = [self.selectedKeys containsObject:key];
+        BOOL needsConvert = [self itemNeedsConvert:item];
+        TPScheme itemTarget = [self targetSchemeForItem:item];
+        NSNumber *previewPercent = self.perFileCheckPercent[key];
+        NSNumber *previewColor = self.perFileCheckColor[key];
+        NSInteger color = previewColor ? previewColor.integerValue : item.checkColor;
+        NSString *colorMark = color == 0 ? @"● Xanh" : (color == 2 ? @"● Đỏ" : @"● Vàng");
+        cell.textLabel.text = [NSString stringWithFormat:@"%@ %@", item.displayName, item.version];
+        NSMutableString *detail = [NSMutableString string];
+        if (!needsConvert) {
+            [detail appendString:@"Đúng dạng — giữ nguyên"];
+        } else {
+            [detail appendFormat:@"Chưa đúng dạng — sẽ convert sang %@ (chạm để đổi riêng)",
+             [TPSchemeUtil nameForScheme:itemTarget]];
+        }
+        [detail appendFormat:@"\n%@ · %@ · %@", colorMark,
+         item.hasPrefs ? @"có prefs" : @"thiếu prefs",
+         item.scriptNames.count > 0 ? @"có script" : @"không script"];
+        if (previewPercent) {
+            [detail appendFormat:@" · sau convert %ld%%", (long)previewPercent.integerValue];
+        } else if (item.checkPercent >= 0) {
+            [detail appendFormat:@" · kiểm tra %ld%%", (long)item.checkPercent];
+        }
+        NSArray<NSString *> *warnings = self.perFileWarnings[key];
+        if (warnings.count > 0) {
+            [detail appendFormat:@"\n⚠ %@", [warnings componentsJoinedByString:@"\n⚠ "]];
+        }
+        cell.detailTextLabel.text = [detail copy];
+        cell.accessoryView = [TPSchemeUtil accessoryViewForScheme:item.scheme
+                                                 trailingSymbol:selected ? @"✓" : @"○"];
+        return cell;
+    }
+    if (indexPath.section == 3) {
+        NSUInteger matchCount = 0, convertCount = 0, warningCount = 0;
+        for (TPBackupItem *item in self.items) {
+            if ([self itemNeedsConvert:item]) convertCount++;
+            else matchCount++;
+            warningCount += self.perFileWarnings[[self keyForItem:item]].count;
+        }
+        if (indexPath.row == 0) {
+            cell.textLabel.text = [NSString stringWithFormat:
+                @"%lu file đúng dạng — giữ nguyên · %lu file sẽ convert sang %@",
+                (unsigned long)matchCount, (unsigned long)convertCount,
+                [TPSchemeUtil nameForScheme:self.targetScheme]];
+            cell.detailTextLabel.text = @"File gốc không bị sửa; bản convert là file tạm riêng.";
+        } else {
+            cell.textLabel.text = warningCount > 0
+                ? [NSString stringWithFormat:@"⚠ %lu cảnh báo convert — xem từng file ở danh sách trên",
+                   (unsigned long)warningCount]
+                : @"Không có cảnh báo convert";
+            cell.textLabel.textColor = warningCount > 0 ? [UIColor systemOrangeColor] : [UIColor labelColor];
+            cell.detailTextLabel.text = warningCount > 0
+                ? @"Thiếu lát arm64e hoặc đường dẫn cứng trong binary thì convert không sửa được phần ruột."
+                : nil;
+        }
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        return cell;
+    }
+    if (indexPath.row == 0) {
+        NSUInteger mismatched = 0;
+        for (TPBackupItem *item in self.items) {
+            if ([self itemNeedsConvert:item]) mismatched++;
+        }
+        cell.textLabel.text = [NSString stringWithFormat:@"Convert tất cả file chưa đúng dạng (%lu)",
+                               (unsigned long)mismatched];
+        cell.textLabel.textColor = mismatched > 0 ? [UIColor systemBlueColor] : [UIColor secondaryLabelColor];
+    } else {
+        cell.textLabel.text = [NSString stringWithFormat:@"Restore %lu tweak đã chọn",
+                               (unsigned long)self.selectedKeys.count];
+        cell.textLabel.textColor = [UIColor systemBlueColor];
+    }
+    cell.textLabel.textAlignment = NSTextAlignmentCenter;
+    cell.detailTextLabel.text = nil;
+    return cell;
+}
+
+- (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
+    if (self.items.count > 0 && indexPath.section == 1 && indexPath.row < 2) return 64;
+    return UITableViewAutomaticDimension;
+}
+
+- (UISwipeActionsConfiguration *)tableView:(UITableView *)tableView
+    trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath {
+    if (self.items.count == 0 || indexPath.section != 2) return nil;
+    NSArray<TPBackupItem *> *visible = [self visibleItems];
+    if (indexPath.row >= (NSInteger)visible.count) return nil;
+    TPBackupItem *item = visible[(NSUInteger)indexPath.row];
+    UIContextualAction *convert = [UIContextualAction
+        contextualActionWithStyle:UIContextualActionStyleNormal
+                            title:@"Convert riêng"
+                          handler:^(UIContextualAction *action, UIView *sourceView, void (^completion)(BOOL)) {
+        [self showPerFileConvertSelector:item];
+        completion(YES);
+    }];
+    convert.backgroundColor = [UIColor systemGreenColor];
+    return [UISwipeActionsConfiguration configurationWithActions:@[convert]];
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if (self.items.count == 0) {
+        [self pickTapped];
+        return;
+    }
+    if (indexPath.section == 2) {
+        NSArray<TPBackupItem *> *visible = [self visibleItems];
+        if (indexPath.row >= (NSInteger)visible.count) return;
+        TPBackupItem *item = visible[(NSUInteger)indexPath.row];
+        if ([self itemNeedsConvert:item]) {
+            [self showPerFileConvertSelector:item];
+        } else {
+            NSString *key = [self keyForItem:item];
+            if ([self.selectedKeys containsObject:key]) {
+                [self.selectedKeys removeObject:key];
+            } else {
+                [self.selectedKeys addObject:key];
+            }
+            [tableView reloadData];
+        }
+        return;
+    }
+    if (indexPath.section == 4 && indexPath.row == 0) {
+        [self convertAllMismatched];
+        return;
+    }
+    if (indexPath.section == 4 && indexPath.row == 1) {
+        [self restoreTapped];
+    }
+}
+
+@end

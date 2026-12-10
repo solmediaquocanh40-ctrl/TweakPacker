@@ -1,0 +1,55 @@
+#import <Foundation/Foundation.h>
+
+@interface TPPackage : NSObject
+
+@property (nonatomic, copy) NSString *packageID;
+@property (nonatomic, copy) NSString *displayName;
+@property (nonatomic, copy) NSString *version;
+@property (nonatomic, copy) NSString *architecture;
+@property (nonatomic, copy) NSString *section;
+@property (nonatomic, copy) NSString *author;
+@property (nonatomic, copy) NSString *dependsRaw;
+@property (nonatomic, copy) NSString *shortDescription;
+// Nguyên văn stanza trong dpkg status, đã bỏ trường Status và Conffiles — dùng làm file control khi đóng lại .deb.
+@property (nonatomic, copy) NSString *controlText;
+// Các đường dẫn file gói đã đăng ký khi cài (nguyên văn trong dpkg info/<id>.list).
+@property (nonatomic, copy) NSArray<NSString *> *listedPaths;
+@property (nonatomic, assign) BOOL isTweak;
+@property (nonatomic, assign) unsigned long long totalSize;
+@property (nonatomic, assign) NSUInteger fileCount;
+
+@end
+
+@interface TPDpkg : NSObject
+
+// "" trên máy rootful, "/var/jb" trên máy rootless/roothide.
++ (NSString *)jbPrefix;
++ (NSString *)dpkgInfoDirectory;
++ (NSArray<TPPackage *> *)installedPackages;
+// Kiểm tra tồn tại bằng lstat — thấy cả symlink gãy.
++ (BOOL)pathExistsAt:(NSString *)path;
+// Đường dẫn thật trên đĩa của một dòng trong .list (thử nguyên văn, rồi thử thêm tiền tố jb).
++ (NSString *)realPathForListedPath:(NSString *)listedPath;
+// Đường dẫn ghi vào trong .deb (bỏ "/" đầu và tiền tố var/jb nếu có).
++ (NSString *)debPathForListedPath:(NSString *)listedPath;
+// Thư mục chứa file thông số (prefs) của các tweak.
++ (NSString *)preferencesDirectory;
++ (NSString *)prefsFilePathForDomain:(NSString *)domain;
+// Các domain prefs có thể có của gói: package ID + mọi giá trị "defaults" đọc được trong Root.plist của PreferenceBundle thuộc gói.
++ (NSArray<NSString *> *)prefsDomainsForPackage:(TPPackage *)package;
+// Mọi thư mục Preferences cần dò: /var/mobile/Library/Preferences + <jbroot>/Library/Preferences.
++ (NSArray<NSString *> *)preferencesDirectories;
+// Dò file prefs THẬT của gói theo 3 lớp: (1) domain ứng viên x mọi thư mục Preferences;
+// (2) quét tên file gần giống trong các thư mục Preferences (domain lạ kiểu liquidglz1);
+// (3) thư mục riêng của tweak trong Library (vd Library/LiquidGlaze/prefs.plist).
+// Trả về [{label, source}] — source là đường dẫn gốc tuyệt đối, restore sẽ trả file về đúng đó. Có ghi log từng file tìm thấy.
++ (NSArray<NSDictionary<NSString *, NSString *> *> *)prefsFilesForPackage:(TPPackage *)package;
+// Dữ liệu riêng của tweak ngoài prefs (thư mục Library/<Tên>, Application Support...).
+// Trả về [{label, source}] như prefsFilesForPackage.
++ (NSArray<NSDictionary<NSString *, NSString *> *> *)dataFilesForPackage:(TPPackage *)package;
+// Liệt kê thư mục: thử trực tiếp, không được thì qua helper root.
++ (NSArray<NSString *> *)listDirectoryAtPath:(NSString *)path;
+// Đường dẫn file icon của gói (PreferenceLoader / bundle / app), nil nếu không có. Có cache theo package ID.
++ (NSString *)iconPathForPackage:(TPPackage *)package;
+
+@end

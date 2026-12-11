@@ -246,7 +246,6 @@
         cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:reuseID];
     }
     if (indexPath.row < 0 || indexPath.row >= (NSInteger)self.visiblePackages.count) return cell;
-    if (indexPath.row < 0 || indexPath.row >= (NSInteger)self.visiblePackages.count) return;
     TPPackage *pkg = self.visiblePackages[(NSUInteger)indexPath.row];
     cell.textLabel.text = pkg.displayName;
     NSString *authorPart = pkg.author.length > 0 ? [NSString stringWithFormat:@"  •  %@", pkg.author] : @"";
@@ -262,6 +261,7 @@
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if (indexPath.row < 0 || indexPath.row >= (NSInteger)self.visiblePackages.count) return;
     TPPackage *pkg = self.visiblePackages[(NSUInteger)indexPath.row];
     if ([self.selectedIDs containsObject:pkg.packageID]) {
         [self.selectedIDs removeObject:pkg.packageID];

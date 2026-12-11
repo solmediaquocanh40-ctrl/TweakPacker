@@ -1676,10 +1676,8 @@
         }
         cell.textLabel.text = [NSString stringWithFormat:@"⚠ %@", item.displayName];
         cell.textLabel.textColor = [UIColor systemOrangeColor];
-        cell.detailTextLabel.text = [NSString stringWithFormat:@"%@
-Chạm để mở trong Sileo / thêm nguồn / gỡ gói xung đột",
-                                     [notes componentsJoinedByString:@"
-"]];
+        cell.detailTextLabel.text = [NSString stringWithFormat:@"%@\nChạm để mở trong Sileo / thêm nguồn / gỡ gói xung đột",
+                                     [notes componentsJoinedByString:@"\n"]];
         cell.accessoryView = [TPSchemeUtil accessoryViewForScheme:item.scheme trailingSymbol:@"›"];
         return cell;
     }

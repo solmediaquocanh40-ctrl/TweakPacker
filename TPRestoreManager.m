@@ -536,7 +536,6 @@ static BOOL TPWriteDataToDestination(NSData *data, NSString *dest, unsigned int 
 }
 
 + (BOOL)updateDpkgForItem:(TPBackupItem *)item reader:(TPDebReader *)reader error:(NSString **)errorMessage {
-    NSFileManager *fm = [NSFileManager defaultManager];
     NSString *infoDir = [TPDpkg dpkgInfoDirectory];
 
     // info/<id>.list

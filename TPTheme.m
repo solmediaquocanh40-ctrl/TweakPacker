@@ -1,6 +1,7 @@
 #import "TPTheme.h"
 #import "TPDebBuilder.h"
 #import "TPLog.h"
+#import <objc/runtime.h>
 
 static NSString * const TPThemeModeKey = @"TPThemeMode";
 static const NSInteger TPContainerTag = 7700;
@@ -208,6 +209,48 @@ static const NSInteger TPEmptyLabelTag = 7701;
     sheet.popoverPresentationController.sourceView = anchorView ?: viewController.view;
     sheet.popoverPresentationController.sourceRect = anchorView ? anchorView.bounds : CGRectMake(viewController.view.bounds.size.width / 2.0, viewController.view.bounds.size.height / 2.0, 1, 1);
     [viewController presentViewController:sheet animated:YES completion:nil];
+}
+
+@end
+
+@implementation UIViewController (TPBackButton)
+
+- (void)tp_backTapped {
+    UINavigationController *nav = self.navigationController;
+    if (nav && nav.viewControllers.count > 1 && nav.topViewController == self) {
+        [nav popViewControllerAnimated:YES];
+    } else if (self.presentingViewController || (nav && nav.presentingViewController)) {
+        [self dismissViewControllerAnimated:YES completion:nil];
+    } else if (nav && nav.viewControllers.count > 1) {
+        [nav popViewControllerAnimated:YES];
+    }
+}
+
+- (void)tp_installBackButtonIfNeeded {
+    UINavigationController *nav = self.navigationController;
+    if (!nav) return;
+    nav.interactivePopGestureRecognizer.enabled = YES;
+    BOOL pushed = nav.viewControllers.count > 1 && nav.viewControllers.firstObject != self;
+    BOOL modalRoot = nav.viewControllers.firstObject == self &&
+        (self.presentingViewController != nil || nav.presentingViewController != nil);
+    if (!pushed && !modalRoot) return; // màn gốc của tab: giữ nguyên nút chức năng
+    NSMutableArray<UIBarButtonItem *> *items =
+        [NSMutableArray arrayWithArray:self.navigationItem.leftBarButtonItems ?: @[]];
+    for (UIBarButtonItem *item in items) {
+        if (item.tag == 99123) return; // đã gắn rồi
+        if (modalRoot && ([item.title isEqualToString:@"Huỷ"] ||
+                          [item.title isEqualToString:@"Đóng"] ||
+                          [item.title isEqualToString:@"Quay lại"])) return;
+    }
+    UIBarButtonItem *back = [[UIBarButtonItem alloc]
+        initWithImage:[UIImage systemImageNamed:@"chevron.left"]
+                style:UIBarButtonItemStylePlain target:self action:@selector(tp_backTapped)];
+    back.title = pushed ? @"Quay lại" : @"Đóng";
+    back.tag = 99123;
+    back.accessibilityLabel = pushed ? @"Quay lại" : @"Đóng";
+    [items insertObject:back atIndex:0];
+    self.navigationItem.leftBarButtonItems = items;
+    self.navigationItem.hidesBackButton = YES; // dùng nút rõ ràng của mình, tránh trùng 2 nút
 }
 
 @end

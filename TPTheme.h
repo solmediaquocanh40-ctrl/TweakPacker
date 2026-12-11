@@ -31,6 +31,13 @@ static inline void TPPresentDelayed(UIViewController *presenter, UIViewControlle
 
 @end
 
+// Nút quay lại rõ ràng ở góc trái trên cho MỌI màn không phải màn gốc của tab:
+// màn đẩy (push) thì bấm để lùi, màn trình bày (modal) thì bấm để đóng.
+// Không gỡ nút chức năng sẵn có — nút quay lại đứng trước, nút cũ dời sang sau.
+@interface UIViewController (TPBackButton)
+- (void)tp_installBackButtonIfNeeded;
+@end
+
 // Bảng chọn mở một thư mục: Filza / Files / sao chép đường dẫn.
 @interface TPOpenFolder : NSObject
 

@@ -44,7 +44,7 @@
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.navigationItem.leftBarButtonItem =
-        [[UIBarButtonItem alloc] initWithTitle:@"Huỷ" style:UIBarButtonItemStylePlain
+        [[UIBarButtonItem alloc] initWithTitle:@"‹ Quay lại" style:UIBarButtonItemStylePlain
                                         target:self action:@selector(cancelTapped)];
     self.navigationItem.rightBarButtonItem =
         [[UIBarButtonItem alloc] initWithTitle:@"Bắt đầu" style:UIBarButtonItemStyleDone
@@ -76,6 +76,7 @@
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
+    [self tp_installBackButtonIfNeeded];
     [TPTheme applyToTableView:self.tableView];
 }
 

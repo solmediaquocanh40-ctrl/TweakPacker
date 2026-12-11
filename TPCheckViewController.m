@@ -66,6 +66,7 @@
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
+    [self tp_installBackButtonIfNeeded];
     [TPTheme applyToTableView:self.tableView];
     self.khoItems = [TPBackupManager allItems];
     [self.tableView reloadData];

@@ -24,6 +24,10 @@
 @property (nonatomic, strong) UIBarButtonItem *countItem;
 @property (nonatomic, strong) UIBarButtonItem *clearItem;
 @property (nonatomic, strong) NSCache<NSString *, UIImage *> *iconCache;
+@property (nonatomic, strong) NSMutableSet<NSString *> *iconInFlight;
+@property (nonatomic, strong) NSMutableSet<NSString *> *iconMissed; // chỉ trong phiên, không lưu đĩa
+@property (nonatomic, assign) NSUInteger iconHits;
+@property (nonatomic, assign) NSUInteger iconMisses;
 @property (nonatomic, assign) BOOL showAll;
 @property (nonatomic, assign) NSInteger sortMode; // 0 = theo tên, 1 = theo dung lượng
 
@@ -39,7 +43,7 @@
 - (void)runBackupWithPackages:(NSArray<TPPackage *> *)targets options:(TPBackupOptions *)options;
 - (void)scopeChanged:(UISegmentedControl *)sender;
 - (void)showOptionsSheet;
-- (UIImage *)thumbnailForPackage:(TPPackage *)package;
+- (void)loadIconForPackage:(TPPackage *)package cell:(UITableViewCell *)cell indexPath:(NSIndexPath *)indexPath;
 - (void)showDetailForPackage:(TPPackage *)package;
 - (void)handleLongPress:(UILongPressGestureRecognizer *)gesture;
 
@@ -57,6 +61,16 @@
     self.showAll = NO;
     self.sortMode = 0;
     self.iconCache = [[NSCache alloc] init];
+    self.iconInFlight = [NSMutableSet set];
+    self.iconMissed = [NSMutableSet set];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        [TPDpkg purgeLegacyIconCacheOnce];
+    });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(10 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        TPLog(@"Icon: tai duoc %lu, khong co icon %lu (placeholder khong luu cache)",
+              (unsigned long)self.iconHits, (unsigned long)self.iconMisses);
+    });
 
     self.scopeControl = [[UISegmentedControl alloc] initWithItems:@[@"Tweak", @"Tất cả"]];
     self.scopeControl.selectedSegmentIndex = 0;
@@ -120,6 +134,7 @@
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
+    [self tp_installBackButtonIfNeeded];
     self.navigationController.toolbarHidden = NO;
     [TPTheme applyToTableView:self.tableView];
 }
@@ -250,7 +265,7 @@
     cell.textLabel.text = pkg.displayName;
     NSString *authorPart = pkg.author.length > 0 ? [NSString stringWithFormat:@"  •  %@", pkg.author] : @"";
     cell.detailTextLabel.text = [NSString stringWithFormat:@"%@  •  %@  •  %@%@", pkg.packageID, pkg.version, TPSizeString(pkg.totalSize), authorPart];
-    cell.imageView.image = [self thumbnailForPackage:pkg];
+    [self loadIconForPackage:pkg cell:cell indexPath:indexPath];
     cell.imageView.tintColor = [UIColor systemGrayColor];
     BOOL selected = [self.selectedIDs containsObject:pkg.packageID];
     cell.accessoryType = UITableViewCellAccessoryNone;
@@ -295,41 +310,72 @@
     [self.navigationController pushViewController:vc animated:YES];
 }
 
-- (UIImage *)thumbnailForPackage:(TPPackage *)package {
-    UIImage *cached = [self.iconCache objectForKey:package.packageID];
-    if (cached) return cached;
-    NSString *iconCachePath = [[@"/var/mobile/Documents/TweakPacker-icon-cache"
-        stringByAppendingPathComponent:package.packageID] stringByAppendingPathExtension:@"png"];
-    UIImage *diskCached = [UIImage imageWithContentsOfFile:iconCachePath];
-    if (diskCached) {
-        [self.iconCache setObject:diskCached forKey:package.packageID];
-        return diskCached;
+// Icon thật tải ở nền; placeholder chỉ hiện tạm, KHÔNG BAO GIỜ lưu vào cache nhớ/đĩa
+// (bản cũ lưu cứng placeholder nên icon thật không bao giờ được thử lại).
+- (void)loadIconForPackage:(TPPackage *)package cell:(UITableViewCell *)cell indexPath:(NSIndexPath *)indexPath {
+    NSString *pid = package.packageID ?: @"";
+    UIImage *cached = [self.iconCache objectForKey:pid];
+    if (cached) {
+        cell.imageView.image = cached;
+        return;
     }
-    UIImage *image = nil;
-    @try {
-        NSString *iconPath = [TPDpkg iconPathForPackage:package];
-        UIImage *raw = iconPath ? [UIImage imageWithContentsOfFile:iconPath] : nil;
-        if (raw && raw.size.width > 0 && raw.size.height > 0) {
-            UIGraphicsBeginImageContextWithOptions(CGSizeMake(29, 29), NO, 0.0);
-            [raw drawInRect:CGRectMake(0, 0, 29, 29)];
-            image = UIGraphicsGetImageFromCurrentImageContext();
-            UIGraphicsEndImageContext();
+    static UIImage *placeholder = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        placeholder = [[UIImage systemImageNamed:@"puzzlepiece.extension.fill"]
+            imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+    });
+    cell.imageView.image = placeholder;
+    if ([self.iconMissed containsObject:pid] || [self.iconInFlight containsObject:pid]) return;
+    [self.iconInFlight addObject:pid];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        UIImage *image = nil;
+        NSString *iconCachePath = [[TPDpkg iconCacheDirectory]
+            stringByAppendingPathComponent:[pid stringByAppendingPathExtension:@"png"]];
+        UIImage *diskCached = [UIImage imageWithContentsOfFile:iconCachePath];
+        if (diskCached && diskCached.size.width > 0) {
+            image = diskCached;
+        } else {
+            @try {
+                NSString *iconPath = [TPDpkg iconPathForPackage:package];
+                UIImage *raw = iconPath ? [UIImage imageWithContentsOfFile:iconPath] : nil;
+                if (raw && raw.size.width > 0 && raw.size.height > 0) {
+                    UIGraphicsBeginImageContextWithOptions(CGSizeMake(29, 29), NO, 0.0);
+                    [raw drawInRect:CGRectMake(0, 0, 29, 29)];
+                    image = UIGraphicsGetImageFromCurrentImageContext();
+                    UIGraphicsEndImageContext();
+                }
+            } @catch (NSException *exception) {
+                TPLog(@"Loi tai icon cua %@: %@", pid, exception.reason);
+                image = nil;
+            }
+            if (image) {
+                [[NSFileManager defaultManager] createDirectoryAtPath:[TPDpkg iconCacheDirectory]
+                                          withIntermediateDirectories:YES attributes:nil error:nil];
+                [UIImagePNGRepresentation(image) writeToFile:iconCachePath atomically:YES];
+                [TPDpkg pruneStartupCacheIfNeeded];
+            }
         }
-    } @catch (NSException *exception) {
-        TPLog(@"Loi tai icon cua %@: %@", package.packageID, exception.reason);
-        image = nil;
-    }
-    if (!image) {
-        image = [[UIImage systemImageNamed:@"puzzlepiece.extension.fill"] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
-    }
-    if (image) {
-        [self.iconCache setObject:image forKey:package.packageID];
-        [[NSFileManager defaultManager] createDirectoryAtPath:@"/var/mobile/Documents/TweakPacker-icon-cache"
-                                  withIntermediateDirectories:YES attributes:nil error:nil];
-        [UIImagePNGRepresentation(image) writeToFile:iconCachePath atomically:YES];
-        [TPDpkg pruneStartupCacheIfNeeded];
-    }
-    return image;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self.iconInFlight removeObject:pid];
+            if (image) {
+                self.iconHits++;
+                [self.iconCache setObject:image forKey:pid];
+                // Chỉ điền nếu hàng đó vẫn đang hiện đúng gói này (chống tái sử dụng cell).
+                if (indexPath.row >= 0 && indexPath.row < (NSInteger)self.visiblePackages.count &&
+                    [self.visiblePackages[(NSUInteger)indexPath.row].packageID isEqualToString:pid]) {
+                    UITableViewCell *visibleCell = [self.tableView cellForRowAtIndexPath:indexPath];
+                    if (visibleCell) {
+                        visibleCell.imageView.image = image;
+                        [visibleCell setNeedsLayout];
+                    }
+                }
+            } else {
+                self.iconMisses++;
+                [self.iconMissed addObject:pid]; // phiên này thôi, lần mở sau thử lại
+            }
+        });
+    });
 }
 
 #pragma mark - Backup

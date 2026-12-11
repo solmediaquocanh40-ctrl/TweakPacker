@@ -419,7 +419,7 @@
         @"checkPercent": @(item.checkPercent),
         @"checkColor": @(item.checkColor),
         @"convertWarnings": convertWarnings ?: @[],
-        @"appVersion": @"1.2.2",
+        @"appVersion": @"1.2.3",
     };
     NSString *manifestPath = [sessionDirectory stringByAppendingPathComponent:
                               [package.packageID stringByAppendingString:@".manifest.json"]];

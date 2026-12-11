@@ -26,6 +26,7 @@
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
+    [self tp_installBackButtonIfNeeded];
     [TPTheme applyToTableView:self.tableView];
     [self.tableView reloadData];
 }
@@ -94,7 +95,7 @@
     } else {
         if (indexPath.row == 0) {
             cell.textLabel.text = @"Phiên bản TweakPacker";
-            cell.detailTextLabel.text = @"1.2.2";
+            cell.detailTextLabel.text = @"1.2.3";
             cell.selectionStyle = UITableViewCellSelectionStyleNone;
         } else if (indexPath.row == 1) {
             cell.textLabel.text = @"Dạng máy hiện tại";

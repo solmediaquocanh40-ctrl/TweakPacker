@@ -1,8 +1,8 @@
 Package: com.anhdang.tweakpacker
 Name: TweakPacker
-Version: 1.2.2
+Version: 1.2.3
 Architecture: iphoneos-arm
-Description: Backup và khôi phục tweak đã cài: đóng trọn bộ .deb kèm prefs rà toàn máy (helper root), Kho restore tick chọn restore ngay, convert rootless/roothide/rootful, kiểm tra .deb 3 màu liệt kê từng file thiếu kèm đường dẫn, restore chạy script như Sileo. Backup & restore installed tweaks with whole-device settings scan, restore vault and .deb health check.
+Description: Backup và khôi phục tweak đã cài: đóng trọn bộ .deb kèm prefs rà toàn máy (helper root), Kho restore tick chọn restore ngay, convert rootless/roothide/rootful, kiểm tra .deb 3 màu liệt kê từng file thiếu kèm đường dẫn, restore chạy script như Sileo, icon tải thật ở nền, mọi màn có nút Quay lại. Backup & restore installed tweaks with whole-device settings scan, restore vault and .deb health check.
 Maintainer: Quoc
 Author: Quoc
 Section: Applications

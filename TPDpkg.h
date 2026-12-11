@@ -11,6 +11,7 @@
 @property (nonatomic, copy) NSString *dependsRaw;
 @property (nonatomic, copy) NSString *conflictsRaw;
 @property (nonatomic, copy) NSString *shortDescription;
+@property (nonatomic, copy) NSString *iconField; // trường Icon: trong dpkg status (nếu có)
 // Nguyên văn stanza trong dpkg status, đã bỏ trường Status và Conffiles — dùng làm file control khi đóng lại .deb.
 @property (nonatomic, copy) NSString *controlText;
 // Các đường dẫn file gói đã đăng ký khi cài (nguyên văn trong dpkg info/<id>.list).
@@ -34,6 +35,8 @@
 + (unsigned long long)startupCacheSizeBytes;
 + (void)pruneStartupCacheIfNeeded;
 + (void)clearStartupCache;
++ (void)purgeLegacyIconCacheOnce;
++ (NSString *)iconCacheDirectory;
 // Kiểm tra tồn tại bằng lstat — thấy cả symlink gãy.
 + (BOOL)pathExistsAt:(NSString *)path;
 // Đường dẫn thật trên đĩa của một dòng trong .list (thử nguyên văn, rồi thử thêm tiền tố jb).

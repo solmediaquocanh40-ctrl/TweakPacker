@@ -68,7 +68,7 @@
         @"version": pkg.version ?: @"", @"architecture": pkg.architecture ?: @"",
         @"section": pkg.section ?: @"", @"author": pkg.author ?: @"",
         @"dependsRaw": pkg.dependsRaw ?: @"", @"conflictsRaw": pkg.conflictsRaw ?: @"",
-        @"shortDescription": pkg.shortDescription ?: @"",
+        @"shortDescription": pkg.shortDescription ?: @"", @"iconField": pkg.iconField ?: @"",
         @"controlText": pkg.controlText ?: @"", @"listedPaths": pkg.listedPaths ?: @[],
         @"isTweak": @(pkg.isTweak), @"totalSize": @(pkg.totalSize),
         @"fileCount": @(pkg.fileCount), @"sizeComputed": @(pkg.sizeComputed),
@@ -86,6 +86,7 @@
     pkg.dependsRaw = dict[@"dependsRaw"] ?: @"";
     pkg.conflictsRaw = dict[@"conflictsRaw"] ?: @"";
     pkg.shortDescription = dict[@"shortDescription"] ?: @"";
+    pkg.iconField = dict[@"iconField"] ?: @"";
     pkg.controlText = dict[@"controlText"] ?: @"";
     pkg.listedPaths = dict[@"listedPaths"] ?: @[];
     pkg.isTweak = [dict[@"isTweak"] boolValue];
@@ -96,7 +97,7 @@
 }
 
 + (NSString *)iconCacheDirectory {
-    return @"/var/mobile/Documents/TweakPacker-icon-cache";
+    return @"/var/mobile/Documents/TweakPacker-icon-cache-v2";
 }
 
 + (unsigned long long)startupCacheSizeBytes {
@@ -136,6 +137,19 @@
     NSFileManager *fm = [NSFileManager defaultManager];
     [fm removeItemAtPath:[self packageCachePath] error:nil];
     [fm removeItemAtPath:[self iconCacheDirectory] error:nil];
+    [fm removeItemAtPath:@"/var/mobile/Documents/TweakPacker-icon-cache" error:nil];
+}
+
+// Cache icon bản cũ (trước 1.2.3) có thể chứa ảnh placeholder đã lưu cứng — xoá một lần khi nâng cấp.
++ (void)purgeLegacyIconCacheOnce {
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        NSString *legacy = @"/var/mobile/Documents/TweakPacker-icon-cache";
+        if ([[NSFileManager defaultManager] fileExistsAtPath:legacy]) {
+            [[NSFileManager defaultManager] removeItemAtPath:legacy error:nil];
+            TPLog(@"Da xoa cache icon cu (truoc 1.2.3) de tai lai icon that");
+        }
+    });
 }
 
 + (void)computeSizeForPackage:(TPPackage *)package {
@@ -271,6 +285,7 @@
     pkg.conflictsRaw = fields[@"Conflicts"] ?: @"";
     NSString *desc = fields[@"Description"] ?: @"";
     pkg.shortDescription = [[desc componentsSeparatedByString:@"\n"] firstObject] ?: @"";
+    pkg.iconField = fields[@"Icon"] ?: @"";
     pkg.controlText = [[controlLines componentsJoinedByString:@"\n"] stringByAppendingString:@"\n"];
 
     NSString *listPath = [[self dpkgInfoDirectory] stringByAppendingPathComponent:[packageID stringByAppendingString:@".list"]];
@@ -623,6 +638,23 @@ static NSUInteger TPLongestCommonPrefixLength(NSString *a, NSString *b) {
 }
 
 + (NSString *)findIconPathForPackage:(TPPackage *)package {
+    // 0) Trường Icon: trong dpkg status (đường dẫn tuyệt đối hoặc tên file trong PreferenceLoader/Icons).
+    if (package.iconField.length > 0) {
+        NSString *icon = package.iconField;
+        if ([icon hasPrefix:@"/"]) {
+            NSString *p = [self realPathForListedPath:icon];
+            if (p) return p;
+        } else {
+            NSString *base = [icon stringByDeletingPathExtension];
+            for (NSString *candidate in @[icon, [icon stringByAppendingString:@".png"],
+                                          [base stringByAppendingString:@"@2x.png"],
+                                          [base stringByAppendingString:@"@3x.png"]]) {
+                NSString *p = [self realPathForListedPath:
+                    [@"/Library/PreferenceLoader/Icons/" stringByAppendingString:candidate]];
+                if (p) return p;
+            }
+        }
+    }
     // 1) Icon khai trong mục PreferenceLoader.
     for (NSString *listed in package.listedPaths) {
         NSString *lower = listed.lowercaseString;
@@ -652,8 +684,9 @@ static NSUInteger TPLongestCommonPrefixLength(NSString *a, NSString *b) {
     for (NSString *listed in package.listedPaths) {
         NSString *lower = listed.lowercaseString;
         NSString *last = lower.lastPathComponent;
-        if ([lower containsString:@".bundle/"] &&
-            ([last isEqualToString:@"icon.png"] || [last isEqualToString:@"icon@2x.png"] || [last isEqualToString:@"icon@3x.png"])) {
+        if (([lower containsString:@".bundle/"] || [lower containsString:@"preferencebundles/"]) &&
+            ([last isEqualToString:@"icon.png"] || [last isEqualToString:@"icon@2x.png"] ||
+             [last isEqualToString:@"icon@3x.png"] || ([last hasPrefix:@"icon"] && [last hasSuffix:@".png"]))) {
             NSString *p = [self realPathForListedPath:listed];
             if (p) return p;
         }

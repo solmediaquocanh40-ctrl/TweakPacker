@@ -57,6 +57,7 @@
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
+    [self tp_installBackButtonIfNeeded];
     [TPTheme applyToTableView:self.tableView];
     static BOOL didScan = NO;
     if (!didScan) {

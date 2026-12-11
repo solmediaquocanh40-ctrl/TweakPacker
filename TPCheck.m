@@ -44,6 +44,7 @@
 
 @interface TPCheck ()
 + (NSString *)typeNameForPath:(NSString *)path;
++ (NSString *)missingDetailText:(NSArray<NSDictionary *> *)missing;
 @end
 
 @implementation TPCheck
@@ -85,6 +86,16 @@
     }
     if (outCritical) *outCritical = critical;
     return [warnings copy];
+}
+
++ (NSString *)missingDetailText:(NSArray<NSDictionary *> *)missing {
+    NSMutableArray<NSString *> *lines = [NSMutableArray array];
+    for (NSDictionary *m in missing) {
+        [lines addObject:[NSString stringWithFormat:@"%@ (%@) tại %@",
+                          m[@"name"] ?: @"?", m[@"type"] ?: @"file", m[@"path"] ?: @"?"]];
+    }
+    return [NSString stringWithFormat:@"Thiếu %lu file: %@",
+            (unsigned long)missing.count, [lines componentsJoinedByString:@"; "]];
 }
 
 + (TPCheckResult *)checkDebAtPath:(NSString *)debPath item:(TPBackupItem *)item {
@@ -151,6 +162,7 @@
             NSString *type = file[@"type"];
             if (![type isEqualToString:@"0"] && ![type isEqualToString:@"2"]) continue;
             NSString *neutral = [TPConvert neutralPathForDebPath:file[@"path"] ?: @""];
+            if ([neutral isEqualToString:@"var"] || [neutral isEqualToString:@"var/jb"]) continue;
             if (![neutralPaths containsObject:neutral]) {
                 missingCount++;
                 [missing addObject:@{
@@ -182,7 +194,7 @@
         BOOL complete = missingCount == 0;
         [self addCheck:checklist title:@"Đủ file so với manifest" ok:complete
                 detail:complete ? [NSString stringWithFormat:@"Khớp %@", expectedSource]
-                                : [NSString stringWithFormat:@"Thiếu %lu file", (unsigned long)missingCount]];
+                                : [self missingDetailText:missing]];
         if (!complete) { score -= 35; critical = YES; }
         if (sizeDiffCount > 0) {
             score -= 10;
@@ -203,6 +215,8 @@
                 struct stat st;
                 if (lstat([real fileSystemRepresentation], &st) != 0) continue;
                 if (!S_ISREG(st.st_mode) && !S_ISLNK(st.st_mode)) continue;
+                if ([neutral isEqualToString:@"var"] || [neutral isEqualToString:@"var/jb"] ||
+                    [listed isEqualToString:@"/var"] || [listed isEqualToString:@"/var/jb"]) continue;
                 if (![neutralPaths containsObject:neutral]) {
                     missingCount++;
                     [missing addObject:@{
@@ -215,8 +229,7 @@
             BOOL complete = missingCount == 0;
             [self addCheck:checklist title:@"Đủ file so với bản đang cài" ok:complete
                     detail:complete ? [NSString stringWithFormat:@"Khớp bản đang cài %@", installed.version]
-                                    : [NSString stringWithFormat:@"Thiếu %lu file so với bản đang cài",
-                                       (unsigned long)missingCount]];
+                                    : [self missingDetailText:missing]];
             if (!complete) { score -= 35; critical = YES; }
         } else {
             [self addCheck:checklist title:@"Đối chiếu đủ file" ok:YES
@@ -228,10 +241,12 @@
     // Prefs trong gói hoặc đi kèm bản backup.
     BOOL prefsInDeb = NO;
     for (NSString *neutral in neutralPaths) {
-        if ([neutral hasPrefix:@"var/mobile/Library/Preferences/"] && [neutral hasSuffix:@".plist"]) {
-            prefsInDeb = YES;
-            break;
-        }
+        NSString *lower = neutral.lowercaseString;
+        // Prefs nhung co the nam o Preferences chung, container app, Application Support...
+        if (([lower containsString:@"/preferences/"] || [lower hasPrefix:@"var/mobile/library/preferences/"]) &&
+            [lower hasSuffix:@".plist"]) { prefsInDeb = YES; break; }
+        if ([lower containsString:@"application support/"] &&
+            ([lower hasSuffix:@".plist"] || [lower hasSuffix:@".json"])) { prefsInDeb = YES; break; }
     }
     result.hasPrefs = prefsInDeb || (item && item.hasPrefs);
     [self addCheck:checklist title:@"Kèm prefs (setting đã chỉnh)" ok:result.hasPrefs

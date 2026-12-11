@@ -339,7 +339,10 @@
     // đệ quy mọi cấp để lấy defaults — không chỉ items cấp 1 của Root.plist.
     for (NSString *listed in package.listedPaths) {
         NSString *lower = listed.lowercaseString;
-        if (![lower containsString:@"preferencebundles/"] || ![lower hasSuffix:@".plist"]) continue;
+        // Ca PreferenceBundle lan entry PreferenceLoader (defaults co the khai o day).
+        if (!([lower containsString:@"preferencebundles/"] ||
+              [lower containsString:@"preferenceloader/preferences/"]) ||
+            ![lower hasSuffix:@".plist"]) continue;
         NSString *real = [self realPathForListedPath:listed];
         if (!real) continue;
         id plist = [NSDictionary dictionaryWithContentsOfFile:real];
@@ -373,10 +376,19 @@
 
 #pragma mark - Dò file prefs (3 lớp)
 
+static NSString *TPLastPrefsReport = @"";
++ (NSString *)lastPrefsSearchReport { return TPLastPrefsReport ?: @""; }
+
 + (NSArray<NSString *> *)preferencesDirectories {
     NSMutableArray<NSString *> *dirs = [NSMutableArray arrayWithObject:@"/var/mobile/Library/Preferences"];
     NSString *jb = [[self jbPrefix] stringByAppendingString:@"/Library/Preferences"];
     if (![dirs containsObject:jb]) [dirs addObject:jb];
+    // Roothide/rootless doi khi prefs nam duoi jbroot/var/mobile (neu khac duong tren).
+    NSString *jbMobile = [[self jbPrefix] stringByAppendingString:@"/var/mobile/Library/Preferences"];
+    if ([self jbPrefix].length > 0 && ![dirs containsObject:jbMobile] &&
+        [self pathExistsAt:jbMobile]) {
+        [dirs addObject:jbMobile];
+    }
     return [dirs copy];
 }
 
@@ -468,12 +480,87 @@ static NSUInteger TPLongestCommonPrefixLength(NSString *a, NSString *b) {
         }
     }
 
+    // Lop 4: Application Support + Documents + Library (thu muc rieng, file .plist/.json/.db).
+    NSMutableArray<NSString *> *checked = [dirs mutableCopy];
+    if (lastComp.length >= 4) {
+        NSArray<NSString *> *dataRoots = @[
+            @"/var/mobile/Library/Application Support",
+            [[self jbPrefix] stringByAppendingString:@"/Library/Application Support"],
+            @"/var/mobile/Documents",
+        ];
+        for (NSString *root in dataRoots) {
+            [checked addObject:root];
+            for (NSString *folder in [self listDirectoryAtPath:root]) {
+                if (![folder.lowercaseString containsString:lastComp]) continue;
+                NSString *folderPath = [root stringByAppendingPathComponent:folder];
+                for (NSString *file in [self listDirectoryAtPath:folderPath]) {
+                    NSString *fl = file.lowercaseString;
+                    if ([fl hasSuffix:@".plist"] || [fl hasSuffix:@".json"] ||
+                        [fl hasSuffix:@".db"] || [fl hasSuffix:@".sqlite"] ||
+                        [fl hasSuffix:@".sqlite3"]) {
+                        addFile([NSString stringWithFormat:@"%@/%@", folder, file],
+                                [folderPath stringByAppendingPathComponent:file]);
+                    }
+                }
+            }
+        }
+    }
+
+    // Lop 5: tim toan may qua helper root theo manh ten (domain + khuc cuoi package ID,
+    // khong phan biet hoa thuong) — bat container app, group container, cho luu la.
+    // Chi nhan file du lieu (.plist/.json/.db/.sqlite), loai file cai dat cua chinh goi,
+    // thu muc backup cua TweakPacker va vung dpkg/PreferenceBundles.
+    {
+        NSMutableSet<NSString *> *installedReal = [NSMutableSet set];
+        for (NSString *listed in package.listedPaths) {
+            NSString *real = [self realPathForListedPath:listed];
+            if (real) [installedReal addObject:real];
+            [installedReal addObject:listed];
+        }
+        NSMutableSet<NSString *> *fragments = [NSMutableSet set];
+        for (NSString *domain in domains) {
+            if (domain.length >= 4) [fragments addObject:domain.lowercaseString];
+        }
+        if (lastComp.length >= 4) [fragments addObject:lastComp];
+        NSString *displayFrag = [[package.displayName.lowercaseString
+            componentsSeparatedByCharactersInSet:
+                [[NSCharacterSet alphanumericCharacterSet] invertedSet]]
+            componentsJoinedByString:@""];
+        if (displayFrag.length >= 4) [fragments addObject:displayFrag];
+        [checked addObject:@"toàn máy qua helper root (container app, group container, Application Support, Documents)"];
+        for (NSString *fragment in fragments) {
+            for (NSString *path in [TPHelperClient searchDeviceForFragment:fragment maxResults:60]) {
+                NSString *lower = path.lowercaseString;
+                if (!([lower hasSuffix:@".plist"] || [lower hasSuffix:@".json"] ||
+                      [lower hasSuffix:@".db"] || [lower hasSuffix:@".sqlite"] ||
+                      [lower hasSuffix:@".sqlite3"])) continue;
+                if ([installedReal containsObject:path]) continue;
+                if ([lower containsString:@"/documents/tweakpacker/"] ||
+                    [lower containsString:@"/library/preferencebundles/"] ||
+                    [lower containsString:@"/library/preferenceloader/"] ||
+                    [lower containsString:@"/var/lib/dpkg/"] ||
+                    [lower hasSuffix:@".manifest.json"]) continue;
+                // Chi lay file nam trong vung du lieu nguoi dung, khong lay file he thong trung ten.
+                BOOL userArea = [lower containsString:@"/library/preferences/"] ||
+                    [lower containsString:@"/containers/"] ||
+                    [lower containsString:@"application support/"] ||
+                    [lower hasPrefix:@"/var/mobile/documents/"] ||
+                    [lower containsString:@"/library/"] ;
+                if (!userArea) continue;
+                addFile(path.lastPathComponent, path);
+            }
+        }
+    }
+
+    TPLastPrefsReport = [NSString stringWithFormat:@"%@; tên miền ứng viên: %@",
+                         [checked componentsJoinedByString:@", "],
+                         [domains componentsJoinedByString:@", "]];
     if (results.count == 0) {
-        TPLog(@"Prefs: %@ — KHONG tim thay file prefs nao. Da kiem cac thu muc: %@; domain ung vien: %@; helper: %@",
-              package.packageID, [dirs componentsJoinedByString:@", "],
-              [domains componentsJoinedByString:@", "], [TPHelperClient helperStatusText]);
+        TPLog(@"Prefs: %@ — KHONG tim thay file prefs nao. Da kiem: %@; helper: %@",
+              package.packageID, TPLastPrefsReport, [TPHelperClient helperStatusText]);
     } else {
-        TPLog(@"Prefs: %@ — tong cong %lu file", package.packageID, (unsigned long)results.count);
+        TPLog(@"Prefs: %@ — tong cong %lu file. Da kiem: %@",
+              package.packageID, (unsigned long)results.count, TPLastPrefsReport);
     }
     return [results copy];
 }

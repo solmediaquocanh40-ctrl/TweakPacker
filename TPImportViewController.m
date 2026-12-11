@@ -430,6 +430,64 @@
     [self presentViewController:alert animated:YES completion:nil];
 }
 
+- (void)importPaths:(NSArray<NSString *> *)paths {
+    if (paths.count == 1) { [self importPath:paths.firstObject]; return; }
+    TPProgressHUD *hud = [TPProgressHUD showInView:self.view title:@"Đang đọc các mục đã tick…"];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSMutableArray<TPBackupItem *> *merged = [NSMutableArray array];
+        NSMutableSet<NSString *> *seen = [NSMutableSet set];
+        NSMutableArray<NSString *> *errors = [NSMutableArray array];
+        for (NSString *path in paths) {
+            NSString *errorMessage = nil;
+            NSArray<TPBackupItem *> *items = [self scanImportPath:path error:&errorMessage];
+            if (items.count == 0 && errorMessage.length > 0) {
+                [errors addObject:[NSString stringWithFormat:@"%@: %@",
+                                   path.lastPathComponent, errorMessage]];
+            }
+            for (TPBackupItem *item in items) {
+                NSString *key = item.debPath ?: item.packageID;
+                if (key.length > 0 && [seen containsObject:key]) continue;
+                if (key.length > 0) [seen addObject:key];
+                [merged addObject:item];
+            }
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [hud dismiss];
+            if (merged.count == 0) {
+                UIAlertController *alert = [UIAlertController
+                    alertControllerWithTitle:@"Không thấy tweak nào để restore"
+                    message:errors.count > 0 ? [errors componentsJoinedByString:@"\n"]
+                        : @"Các mục đã tick không chứa .deb hoặc manifest hợp lệ."
+                    preferredStyle:UIAlertControllerStyleAlert];
+                [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+                [self presentViewController:alert animated:YES completion:nil];
+                return;
+            }
+            self.items = [merged copy];
+            self.sourceDescription = [NSString stringWithFormat:@"Kho restore (%lu mục)",
+                                      (unsigned long)paths.count];
+            [self.selectedKeys removeAllObjects];
+            [self.doneNotes removeAllObjects];
+            [self.skippedNotes removeAllObjects];
+            [self.forcedKeys removeAllObjects];
+            self.restoredFromDisk = NO;
+            self.tableView.tableHeaderView = nil;
+            [self resetPerFileState];
+            for (TPBackupItem *item in merged) [self.selectedKeys addObject:[self keyForItem:item]];
+            [self applyDuplicateSelection];
+            { [self saveSession]; [self.tableView reloadData]; }
+            if (errors.count > 0) {
+                UIAlertController *alert = [UIAlertController
+                    alertControllerWithTitle:@"Một số mục không đọc được"
+                    message:[errors componentsJoinedByString:@"\n"]
+                    preferredStyle:UIAlertControllerStyleAlert];
+                [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+                [self presentViewController:alert animated:YES completion:nil];
+            }
+        });
+    });
+}
+
 - (void)importPath:(NSString *)path {
     TPProgressHUD *hud = [TPProgressHUD showInView:self.view title:@"Đang đọc file import…"];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
@@ -1566,6 +1624,7 @@
             cell.detailTextLabel.text = nil;
             return cell;
         }
+        if (indexPath.row < 0 || indexPath.row >= (NSInteger)visible.count) return cell;
         TPBackupItem *item = visible[(NSUInteger)indexPath.row];
         NSString *key = [self keyForItem:item];
         BOOL selected = [self.selectedKeys containsObject:key];

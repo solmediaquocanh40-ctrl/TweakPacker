@@ -68,6 +68,7 @@
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
         cell.detailTextLabel.numberOfLines = 0;
     }
+    if (indexPath.row < 0 || indexPath.row >= (NSInteger)self.entries.count) return cell;
     NSDictionary *entry = self.entries[(NSUInteger)indexPath.row];
     BOOL ok = [entry[@"ok"] boolValue];
     NSString *package = entry[@"package"];

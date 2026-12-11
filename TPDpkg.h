@@ -52,6 +52,8 @@
 // (3) thư mục riêng của tweak trong Library (vd Library/LiquidGlaze/prefs.plist).
 // Trả về [{label, source}] — source là đường dẫn gốc tuyệt đối, restore sẽ trả file về đúng đó. Có ghi log từng file tìm thấy.
 + (NSArray<NSDictionary<NSString *, NSString *> *> *)prefsFilesForPackage:(TPPackage *)package;
+// Tom tat cac noi da ra prefs o lan quet gan nhat (de hien cho nguoi dung khi khong thay).
++ (NSString *)lastPrefsSearchReport;
 // Dữ liệu riêng của tweak ngoài prefs (thư mục Library/<Tên>, Application Support...).
 // Trả về [{label, source}] như prefsFilesForPackage.
 + (NSArray<NSDictionary<NSString *, NSString *> *> *)dataFilesForPackage:(TPPackage *)package;

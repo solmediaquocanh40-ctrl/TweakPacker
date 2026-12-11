@@ -405,6 +405,12 @@
     cell.textLabel.textAlignment = NSTextAlignmentLeft;
     cell.textLabel.textColor = [UIColor labelColor];
     if (!self.result) {
+        if (indexPath.row < 0 || indexPath.row >= (NSInteger)self.khoItems.count) {
+            cell.textLabel.text = @"Kho backup trống — backup tweak trước rồi quay lại kiểm tra.";
+            cell.detailTextLabel.text = nil;
+            return cell;
+        }
+        if (indexPath.row < 0 || indexPath.row >= (NSInteger)self.khoItems.count) return;
         TPBackupItem *item = self.khoItems[(NSUInteger)indexPath.row];
         cell.textLabel.text = item.displayName;
         cell.detailTextLabel.text = [NSString stringWithFormat:@"%@ · %@ · %@",

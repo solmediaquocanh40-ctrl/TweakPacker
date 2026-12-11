@@ -16,6 +16,7 @@
 - (void)backupThisPackage;
 - (void)runBackupWithOptions:(TPBackupOptions *)options;
 - (void)showFileList;
+- (void)searchPrefsWholeDevice;
 - (void)shareBackupItem:(TPBackupItem *)item;
 @end
 
@@ -69,7 +70,7 @@
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     if (section == 0) return (NSInteger)[self infoRows].count;
     if (section == 1) return 1;
-    return 2;
+    return 3;
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
@@ -88,7 +89,9 @@
     cell.textLabel.textColor = [UIColor labelColor];
     cell.selectionStyle = UITableViewCellSelectionStyleNone;
     if (indexPath.section == 0) {
-        NSArray<NSString *> *row = [self infoRows][(NSUInteger)indexPath.row];
+        NSArray *infoRows = [self infoRows];
+        if (indexPath.row < 0 || indexPath.row >= (NSInteger)infoRows.count) return cell;
+        NSArray<NSString *> *row = infoRows[(NSUInteger)indexPath.row];
         cell.textLabel.text = row[0];
         cell.textLabel.font = [UIFont boldSystemFontOfSize:14];
         cell.detailTextLabel.text = row[1];
@@ -101,7 +104,11 @@
     } else {
         cell.textLabel.font = [UIFont systemFontOfSize:15];
         cell.detailTextLabel.text = nil;
-        if (indexPath.row == 0) {
+        if (indexPath.row == 2) {
+            cell.textLabel.text = @"Tìm prefs toàn máy";
+            cell.textLabel.textColor = [UIColor systemBlueColor];
+            cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+        } else if (indexPath.row == 0) {
             cell.textLabel.text = @"Backup tweak này";
             cell.textLabel.textColor = [UIColor systemBlueColor];
             cell.selectionStyle = UITableViewCellSelectionStyleDefault;
@@ -120,9 +127,42 @@
     if (indexPath.section != 2) return;
     if (indexPath.row == 0) {
         [self backupThisPackage];
+    } else if (indexPath.row == 2) {
+        [self searchPrefsWholeDevice];
     } else {
         [self showFileList];
     }
+}
+
+- (void)searchPrefsWholeDevice {
+    TPProgressHUD *hud = [TPProgressHUD showInView:self.view title:@"Đang tìm prefs toàn máy…"];
+    TPPackage *package = self.package;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSArray<NSDictionary<NSString *, NSString *> *> *found = [TPDpkg prefsFilesForPackage:package];
+        NSString *report = [TPDpkg lastPrefsSearchReport];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [hud dismiss];
+            self.foundPrefs = found;
+            [self.tableView reloadData];
+            NSString *message;
+            if (found.count > 0) {
+                NSMutableArray<NSString *> *paths = [NSMutableArray array];
+                for (NSDictionary *f in found) [paths addObject:f[@"source"] ?: @""];
+                message = [NSString stringWithFormat:@"Thấy %lu file prefs:\n%@",
+                           (unsigned long)found.count,
+                           [paths componentsJoinedByString:@"\n"]];
+            } else {
+                message = [NSString stringWithFormat:
+                    @"Không thấy file prefs nào. Đã rà: %@.\nTweak này có thể chưa từng ghi setting xuống đĩa, hoặc lưu trong bộ nhớ của app đích.",
+                    report];
+            }
+            UIAlertController *alert = [UIAlertController
+                alertControllerWithTitle:@"Tìm prefs toàn máy" message:message
+                          preferredStyle:UIAlertControllerStyleAlert];
+            [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+            [self presentViewController:alert animated:YES completion:nil];
+        });
+    });
 }
 
 - (void)showFileList {

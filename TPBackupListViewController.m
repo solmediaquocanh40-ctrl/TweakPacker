@@ -5,17 +5,47 @@
 #import "TPFormat.h"
 #import "TPImportViewController.h"
 #import "TPScheme.h"
+#import "TPDpkg.h"
+#import "TPLog.h"
+
+@interface TPRestoreEntry : NSObject
+@property (nonatomic, copy) NSString *key;
+@property (nonatomic, copy) NSString *name;
+@property (nonatomic, copy) NSString *typeLabel;
+@property (nonatomic, copy) NSString *path;
+@property (nonatomic, assign) NSUInteger tweakCount;
+@property (nonatomic, assign) BOOL hasPrefs;
+@property (nonatomic, strong) NSDate *date;
+@property (nonatomic, assign) TPScheme scheme;
+@property (nonatomic, assign) NSInteger checkColor;
+@property (nonatomic, assign) BOOL installedDone;
+@end
+@implementation TPRestoreEntry
+@end
 
 @interface TPBackupListViewController () <UISearchResultsUpdating>
 @property (nonatomic, copy) NSArray<NSArray<TPBackupItem *> *> *sections;
 @property (nonatomic, copy) NSArray<TPBackupItem *> *allItems;
+@property (nonatomic, strong) UISegmentedControl *modeControl;
 @property (nonatomic, strong) UISegmentedControl *filterControl;
 @property (nonatomic, strong) NSMutableSet<NSNumber *> *expandedSections;
 @property (nonatomic, copy) NSString *searchText;
-@property (nonatomic, assign) NSInteger sortMode; // 0 lỗi trước, 1 tên, 2 dung lượng, 3 ngày
+@property (nonatomic, assign) NSInteger sortMode;
+@property (nonatomic, copy) NSArray<TPRestoreEntry *> *restoreEntries;
+@property (nonatomic, copy) NSArray<TPRestoreEntry *> *allRestoreEntries;
+@property (nonatomic, strong) NSMutableSet<NSString *> *selectedEntryKeys;
+@property (nonatomic, assign) BOOL restoreExpanded;
 - (void)reload;
-- (NSString *)headerTitleForSection:(NSInteger)section;
 - (void)openBackupFolder;
+- (BOOL)restoreMode;
+- (TPScheme)currentFilter;
+- (NSArray<TPRestoreEntry *> *)buildRestoreEntriesFromItems:(NSArray<TPBackupItem *> *)items;
+- (void)updateFilterTitlesWithAll:(NSArray<TPBackupItem *> *)all;
+- (void)buildHeaderAndFooter;
+- (void)selectAllEntries;
+- (void)selectNoneEntries;
+- (void)restoreSelectedEntries;
+- (NSArray<TPBackupItem *> *)itemsForSection:(NSInteger)section;
 @end
 
 @implementation TPBackupListViewController
@@ -24,22 +54,31 @@
     self = [super initWithStyle:UITableViewStyleInsetGrouped];
     if (self) {
         self.title = @"Kho backup";
-        self.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"Kho backup" image:[UIImage systemImageNamed:@"archivebox"] tag:1];
+        self.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"Kho backup"
+            image:[UIImage systemImageNamed:@"archivebox"] tag:1];
+        _sections = @[]; _allItems = @[]; _restoreEntries = @[]; _allRestoreEntries = @[];
+        _selectedEntryKeys = [NSMutableSet set];
+        _expandedSections = [NSMutableSet set];
+        _searchText = @"";
     }
     return self;
 }
 
+- (BOOL)restoreMode { return self.modeControl.selectedSegmentIndex == 1; }
+
 - (void)viewDidLoad {
     [super viewDidLoad];
-    UIBarButtonItem *folder = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"folder"] style:UIBarButtonItemStylePlain target:self action:@selector(openBackupFolder)];
-    UIBarButtonItem *importItem = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"square.and.arrow.down"] style:UIBarButtonItemStylePlain target:self action:@selector(openImport)];
+    UIBarButtonItem *folder = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"folder"]
+        style:UIBarButtonItemStylePlain target:self action:@selector(openBackupFolder)];
+    UIBarButtonItem *importItem = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"square.and.arrow.down"]
+        style:UIBarButtonItemStylePlain target:self action:@selector(openImport)];
     self.navigationItem.rightBarButtonItems = @[folder, importItem];
+    self.modeControl = [[UISegmentedControl alloc] initWithItems:@[@"Kho backup", @"Kho restore"]];
+    self.modeControl.selectedSegmentIndex = 0;
+    [self.modeControl addTarget:self action:@selector(reload) forControlEvents:UIControlEventValueChanged];
     self.filterControl = [[UISegmentedControl alloc] initWithItems:@[@"Tất cả", @"Rootless", @"Roothide", @"Rootful"]];
     self.filterControl.selectedSegmentIndex = 0;
     [self.filterControl addTarget:self action:@selector(reload) forControlEvents:UIControlEventValueChanged];
-    self.expandedSections = [NSMutableSet set];
-    self.searchText = @"";
-    self.sortMode = 0;
     UISearchController *search = [[UISearchController alloc] initWithSearchResultsController:nil];
     search.searchResultsUpdater = self;
     search.obscuresBackgroundDuringPresentation = NO;
@@ -65,22 +104,18 @@
 
 - (void)sortTapped {
     UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"Sắp xếp kho backup"
-                                                                   message:nil
-                                                            preferredStyle:UIAlertControllerStyleActionSheet];
+        message:nil preferredStyle:UIAlertControllerStyleActionSheet];
     NSArray<NSString *> *titles = @[@"Lỗi/đỏ trước", @"Tên A-Z", @"Dung lượng lớn trước", @"Ngày backup mới trước"];
     for (NSInteger mode = 0; mode < (NSInteger)titles.count; mode++) {
         NSString *title = mode == self.sortMode
             ? [titles[(NSUInteger)mode] stringByAppendingString:@" ✓"] : titles[(NSUInteger)mode];
         [sheet addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault
-                                                handler:^(UIAlertAction *a) {
-            self.sortMode = mode;
-            [self reload];
-        }]];
+            handler:^(UIAlertAction *a) { self.sortMode = mode; [self reload]; }]];
     }
     [sheet addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
     sheet.popoverPresentationController.sourceView = self.view;
-    sheet.popoverPresentationController.sourceRect = CGRectMake(self.view.bounds.size.width / 2.0,
-                                                                self.view.bounds.size.height / 2.0, 1, 1);
+    sheet.popoverPresentationController.sourceRect =
+        CGRectMake(self.view.bounds.size.width / 2.0, self.view.bounds.size.height / 2.0, 1, 1);
     [self presentViewController:sheet animated:YES completion:nil];
 }
 
@@ -93,18 +128,94 @@
     [TPOpenFolder presentFromViewController:self path:[TPBackupManager backupRoot] anchorView:nil];
 }
 
-- (void)reload {
-    NSArray<TPBackupItem *> *all = [TPBackupManager allItems];
-    TPScheme filter = TPSchemeUnknown;
+- (TPScheme)currentFilter {
     switch (self.filterControl.selectedSegmentIndex) {
-        case 1: filter = TPSchemeRootless; break;
-        case 2: filter = TPSchemeRoothide; break;
-        case 3: filter = TPSchemeRootful; break;
-        default: break;
+        case 1: return TPSchemeRootless;
+        case 2: return TPSchemeRoothide;
+        case 3: return TPSchemeRootful;
+        default: return TPSchemeUnknown;
     }
-    NSMutableArray<TPBackupItem *> *items = [NSMutableArray array];
+}
+
+- (NSArray<TPRestoreEntry *> *)buildRestoreEntriesFromItems:(NSArray<TPBackupItem *> *)items {
+    NSMutableDictionary<NSString *, NSString *> *installedVersions = [NSMutableDictionary dictionary];
+    for (TPPackage *pkg in [TPDpkg installedPackages]) {
+        if (pkg.packageID.length > 0) installedVersions[pkg.packageID] = pkg.version ?: @"";
+    }
+    NSMutableDictionary<NSString *, TPRestoreEntry *> *byKey = [NSMutableDictionary dictionary];
+    NSMutableArray<NSString *> *order = [NSMutableArray array];
+    NSMutableDictionary<NSString *, NSNumber *> *doneCount = [NSMutableDictionary dictionary];
+    for (TPBackupItem *item in items) {
+        NSString *key, *name, *type, *path;
+        if (item.archivePath.length > 0) {
+            key = [@"archive:" stringByAppendingString:item.archivePath];
+            name = item.archivePath.lastPathComponent; type = @"File nén"; path = item.archivePath;
+        } else if (item.legacy) {
+            key = [@"deb:" stringByAppendingString:item.debPath ?: @""];
+            name = [NSString stringWithFormat:@"%@ %@", item.displayName ?: item.packageID, item.version ?: @""];
+            type = @"File .deb lẻ"; path = item.debPath;
+        } else {
+            NSString *dir = [item sessionDirectory];
+            key = [@"session:" stringByAppendingString:dir ?: item.sessionName ?: @""];
+            name = item.sessionName; type = @"Thư mục đợt"; path = dir;
+        }
+        TPRestoreEntry *entry = byKey[key];
+        if (!entry) {
+            entry = [[TPRestoreEntry alloc] init];
+            entry.key = key; entry.name = name; entry.typeLabel = type; entry.path = path;
+            entry.scheme = item.scheme; entry.checkColor = item.checkColor; entry.date = item.date;
+            byKey[key] = entry; [order addObject:key];
+        }
+        entry.tweakCount += 1;
+        if (item.hasPrefs) entry.hasPrefs = YES;
+        if (item.date && (!entry.date || [item.date compare:entry.date] == NSOrderedDescending)) entry.date = item.date;
+        if (item.checkColor > entry.checkColor) entry.checkColor = item.checkColor;
+        if ([installedVersions[item.packageID] isEqualToString:item.version ?: @""]) {
+            doneCount[key] = @([doneCount[key] unsignedIntegerValue] + 1);
+        }
+    }
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *root = [TPBackupManager backupRoot];
+    for (NSString *child in [fm contentsOfDirectoryAtPath:root error:nil] ?: @[]) {
+        NSString *lower = child.lowercaseString;
+        NSString *full = [root stringByAppendingPathComponent:child];
+        BOOL isDir = NO;
+        if (![fm fileExistsAtPath:full isDirectory:&isDir] || isDir) continue;
+        BOOL archive = [lower hasSuffix:@".zip"] || [lower hasSuffix:@".tar.gz"] ||
+                       [lower hasSuffix:@".tgz"] || [lower hasSuffix:@".tar"];
+        BOOL deb = [lower hasSuffix:@".deb"];
+        if (!archive && !deb) continue;
+        NSString *key = [(archive ? @"archive:" : @"deb:") stringByAppendingString:full];
+        if (byKey[key]) continue;
+        TPRestoreEntry *entry = [[TPRestoreEntry alloc] init];
+        entry.key = key; entry.name = child;
+        entry.typeLabel = archive ? @"File nén" : @"File .deb lẻ";
+        entry.path = full; entry.tweakCount = 1; entry.checkColor = -1;
+        entry.scheme = TPSchemeUnknown;
+        entry.date = [fm attributesOfItemAtPath:full error:nil][NSFileModificationDate];
+        byKey[key] = entry; [order addObject:key];
+    }
+    NSMutableArray<TPRestoreEntry *> *entries = [NSMutableArray array];
+    for (NSString *key in order) {
+        TPRestoreEntry *entry = byKey[key];
+        entry.installedDone = entry.tweakCount > 0 &&
+            [doneCount[key] unsignedIntegerValue] >= entry.tweakCount;
+        [entries addObject:entry];
+    }
+    [entries sortUsingComparator:^NSComparisonResult(TPRestoreEntry *a, TPRestoreEntry *b) {
+        if (!a.date) return NSOrderedDescending;
+        if (!b.date) return NSOrderedAscending;
+        return [b.date compare:a.date];
+    }];
+    return [entries copy];
+}
+
+- (void)reload {
+    NSArray<TPBackupItem *> *all = [TPBackupManager allItems] ?: @[];
+    TPScheme filter = [self currentFilter];
     NSString *query = [self.searchText.lowercaseString
         stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+    NSMutableArray<TPBackupItem *> *items = [NSMutableArray array];
     for (TPBackupItem *item in all) {
         if (filter != TPSchemeUnknown && item.scheme != filter) continue;
         if (query.length > 0 &&
@@ -125,68 +236,219 @@
         }
     }];
     self.allItems = items;
-    // Gom theo khoá đợt, giữ thứ tự xuất hiện đầu tiên (không phụ thuộc các bản cùng đợt có kề nhau hay không).
     NSMutableArray<NSString *> *order = [NSMutableArray array];
     NSMutableDictionary<NSString *, NSMutableArray<TPBackupItem *> *> *groups = [NSMutableDictionary dictionary];
     for (TPBackupItem *item in items) {
-        NSString *key = item.legacy ? @"__legacy__" : item.sessionName;
+        NSString *key = item.legacy ? @"__legacy__" : (item.sessionName ?: @"");
         NSMutableArray<TPBackupItem *> *group = groups[key];
-        if (!group) {
-            group = [NSMutableArray array];
-            groups[key] = group;
-            [order addObject:key];
-        }
+        if (!group) { group = [NSMutableArray array]; groups[key] = group; [order addObject:key]; }
         [group addObject:item];
     }
     NSMutableArray<NSArray<TPBackupItem *> *> *frozen = [NSMutableArray array];
-    for (NSString *key in order) {
-        [frozen addObject:[groups[key] copy]];
-    }
+    for (NSString *key in order) [frozen addObject:[groups[key] copy]];
     self.sections = [frozen copy];
+    [self.expandedSections removeAllObjects];
 
-    if (items.count == 0) {
-        [TPTheme setEmptyMessage:@"Chưa có bản backup nào.\nSang tab Đã cài, chọn tweak rồi bấm Backup." forTableView:self.tableView];
-        self.tableView.tableHeaderView = nil;
+    self.allRestoreEntries = [self buildRestoreEntriesFromItems:all];
+    NSMutableArray<TPRestoreEntry *> *visible = [NSMutableArray array];
+    for (TPRestoreEntry *entry in self.allRestoreEntries) {
+        if (filter != TPSchemeUnknown && entry.scheme != filter) continue;
+        if (query.length > 0 && ![entry.name.lowercaseString containsString:query]) continue;
+        [visible addObject:entry];
+    }
+    self.restoreEntries = [visible copy];
+    NSMutableSet<NSString *> *alive = [NSMutableSet set];
+    for (TPRestoreEntry *entry in self.allRestoreEntries) [alive addObject:entry.key];
+    [self.selectedEntryKeys intersectSet:alive];
+
+    [self updateFilterTitlesWithAll:all];
+    [self buildHeaderAndFooter];
+    BOOL empty = [self restoreMode] ? (self.restoreEntries.count == 0) : (items.count == 0);
+    if (empty) {
+        NSString *message;
+        if (filter != TPSchemeUnknown) {
+            message = [NSString stringWithFormat:
+                @"Chưa có bản backup dạng %@.\nẤn 'Tất cả' ở thanh lọc phía trên để xem toàn bộ kho.",
+                [TPSchemeUtil nameForScheme:filter]];
+        } else if ([self restoreMode]) {
+            message = @"Kho restore trống.\nBackup tweak ở tab Đã cài, đồ backup sẽ nằm sẵn ở đây để restore.";
+        } else {
+            message = @"Chưa có bản backup nào.\nSang tab Đã cài, chọn tweak rồi bấm Backup.";
+        }
+        [TPTheme setEmptyMessage:message forTableView:self.tableView];
     } else {
         [TPTheme setEmptyMessage:nil forTableView:self.tableView];
-        UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 82)];
-        UILabel *summary = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 36)];
-        summary.text = [NSString stringWithFormat:@"Tổng cộng: %lu bản backup • %@", (unsigned long)items.count, TPSizeString([TPBackupManager totalSizeOfItems:items])];
-        summary.textAlignment = NSTextAlignmentCenter;
-        summary.font = [UIFont systemFontOfSize:13];
-        summary.textColor = [UIColor secondaryLabelColor];
-        [header addSubview:summary];
-        self.filterControl.frame = CGRectMake(16, 40, self.view.bounds.size.width - 32, 32);
-        self.filterControl.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-        [header addSubview:self.filterControl];
-        self.tableView.tableHeaderView = header;
     }
     [self.tableView reloadData];
 }
 
-- (NSString *)headerTitleForSection:(NSInteger)section {
-    NSArray<TPBackupItem *> *items = self.sections[(NSUInteger)section];
-    TPBackupItem *first = items.firstObject;
-    unsigned long long size = [TPBackupManager totalSizeOfItems:items];
-    if (first.legacy) {
-        return [NSString stringWithFormat:@"Bản lẻ (TweakPacker 1.0.0) • %lu bản • %@", (unsigned long)items.count, TPSizeString(size)];
+- (void)updateFilterTitlesWithAll:(NSArray<TPBackupItem *> *)all {
+    NSUInteger total = 0, rootless = 0, roothide = 0, rootful = 0;
+    if ([self restoreMode]) {
+        for (TPRestoreEntry *e in self.allRestoreEntries) {
+            total++;
+            if (e.scheme == TPSchemeRootless) rootless++;
+            else if (e.scheme == TPSchemeRoothide) roothide++;
+            else if (e.scheme == TPSchemeRootful) rootful++;
+        }
+    } else {
+        for (TPBackupItem *item in all) {
+            total++;
+            if (item.scheme == TPSchemeRootless) rootless++;
+            else if (item.scheme == TPSchemeRoothide) roothide++;
+            else if (item.scheme == TPSchemeRootful) rootful++;
+        }
     }
-    return [NSString stringWithFormat:@"%@ • %@ • %lu bản • %@", first.sessionName, TPDateTimeString(first.date), (unsigned long)items.count, TPSizeString(size)];
+    [self.filterControl setTitle:[NSString stringWithFormat:@"Tất cả · %lu", (unsigned long)total] forSegmentAtIndex:0];
+    [self.filterControl setTitle:[NSString stringWithFormat:@"Rootless · %lu", (unsigned long)rootless] forSegmentAtIndex:1];
+    [self.filterControl setTitle:[NSString stringWithFormat:@"Roothide · %lu", (unsigned long)roothide] forSegmentAtIndex:2];
+    [self.filterControl setTitle:[NSString stringWithFormat:@"Rootful · %lu", (unsigned long)rootful] forSegmentAtIndex:3];
+}
+
+- (void)buildHeaderAndFooter {
+    CGFloat width = self.view.bounds.size.width;
+    BOOL restore = [self restoreMode];
+    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, restore ? 168 : 128)];
+    self.modeControl.frame = CGRectMake(16, 8, width - 32, 34);
+    self.modeControl.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    [header addSubview:self.modeControl];
+    UILabel *summary = [[UILabel alloc] initWithFrame:CGRectMake(16, 46, width - 32, 32)];
+    summary.numberOfLines = 2;
+    summary.textAlignment = NSTextAlignmentCenter;
+    summary.font = [UIFont systemFontOfSize:13];
+    summary.textColor = [UIColor secondaryLabelColor];
+    if (restore) {
+        NSUInteger done = 0;
+        for (TPRestoreEntry *e in self.restoreEntries) if (e.installedDone) done++;
+        summary.text = [NSString stringWithFormat:
+            @"Toàn bộ đồ đã backup nằm sẵn ở đây — tick rồi Restore, khỏi đi tìm file.\nĐã chọn %lu · đã cài đủ %lu · còn %lu",
+            (unsigned long)self.selectedEntryKeys.count, (unsigned long)done,
+            (unsigned long)(self.restoreEntries.count > done ? self.restoreEntries.count - done : 0)];
+    } else {
+        summary.text = [NSString stringWithFormat:@"Tổng cộng: %lu bản backup • %@",
+            (unsigned long)self.allItems.count,
+            TPSizeString([TPBackupManager totalSizeOfItems:self.allItems])];
+    }
+    [header addSubview:summary];
+    self.filterControl.frame = CGRectMake(16, 82, width - 32, 32);
+    self.filterControl.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    [header addSubview:self.filterControl];
+    if (restore) {
+        UIButton *selectAll = [UIButton buttonWithType:UIButtonTypeSystem];
+        [selectAll setTitle:@"☑ Chọn tất cả" forState:UIControlStateNormal];
+        selectAll.titleLabel.font = [UIFont boldSystemFontOfSize:15];
+        selectAll.frame = CGRectMake(16, 120, 150, 36);
+        selectAll.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
+        [selectAll addTarget:self action:@selector(selectAllEntries) forControlEvents:UIControlEventTouchUpInside];
+        [header addSubview:selectAll];
+        UIButton *selectNone = [UIButton buttonWithType:UIButtonTypeSystem];
+        [selectNone setTitle:@"Bỏ chọn tất cả" forState:UIControlStateNormal];
+        selectNone.titleLabel.font = [UIFont systemFontOfSize:15];
+        selectNone.frame = CGRectMake(width - 166, 120, 150, 36);
+        selectNone.contentHorizontalAlignment = UIControlContentHorizontalAlignmentRight;
+        [selectNone addTarget:self action:@selector(selectNoneEntries) forControlEvents:UIControlEventTouchUpInside];
+        [header addSubview:selectNone];
+    }
+    self.tableView.tableHeaderView = header;
+    if (restore) {
+        UIView *footer = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, 92)];
+        UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
+        NSUInteger selected = self.selectedEntryKeys.count;
+        [button setTitle:selected > 0
+            ? [NSString stringWithFormat:@"Restore %lu mục đã chọn", (unsigned long)selected]
+            : @"Tick chọn mục rồi bấm Restore" forState:UIControlStateNormal];
+        button.titleLabel.font = [UIFont boldSystemFontOfSize:17];
+        button.backgroundColor = selected > 0
+            ? [UIColor colorWithRed:0.04 green:0.62 blue:0.35 alpha:1.0]
+            : [UIColor systemGray3Color];
+        [button setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+        button.layer.cornerRadius = 16;
+        button.frame = CGRectMake(16, 10, width - 32, 52);
+        button.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+        [button addTarget:self action:@selector(restoreSelectedEntries) forControlEvents:UIControlEventTouchUpInside];
+        [footer addSubview:button];
+        UILabel *note = [[UILabel alloc] initWithFrame:CGRectMake(16, 66, width - 32, 20)];
+        note.text = [NSString stringWithFormat:@"Máy đích: %@ · file lệch dạng tự convert từng file · file gốc không bị sửa",
+                     [TPSchemeUtil nameForScheme:[TPSchemeUtil deviceScheme]]];
+        note.font = [UIFont systemFontOfSize:12];
+        note.textAlignment = NSTextAlignmentCenter;
+        note.textColor = [UIColor secondaryLabelColor];
+        [footer addSubview:note];
+        self.tableView.tableFooterView = footer;
+    } else {
+        self.tableView.tableFooterView = nil;
+    }
+}
+
+- (void)selectAllEntries {
+    for (TPRestoreEntry *entry in self.restoreEntries) [self.selectedEntryKeys addObject:entry.key];
+    [self buildHeaderAndFooter];
+    [self.tableView reloadData];
+}
+
+- (void)selectNoneEntries {
+    [self.selectedEntryKeys removeAllObjects];
+    [self buildHeaderAndFooter];
+    [self.tableView reloadData];
+}
+
+- (void)restoreSelectedEntries {
+    NSMutableArray<NSString *> *paths = [NSMutableArray array];
+    for (TPRestoreEntry *entry in self.allRestoreEntries) {
+        if ([self.selectedEntryKeys containsObject:entry.key] && entry.path.length > 0) {
+            [paths addObject:entry.path];
+            TPLog(@"Kho restore: chon %@ (%@, dang %@) -> %@",
+                  entry.name, entry.typeLabel,
+                  [TPSchemeUtil nameForScheme:entry.scheme], entry.path);
+        }
+    }
+    if (paths.count == 0) {
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Chưa tick mục nào"
+            message:@"Tick ô vuông ở đầu hàng những mục muốn restore, hoặc bấm Chọn tất cả."
+            preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+        [self presentViewController:alert animated:YES completion:nil];
+        return;
+    }
+    TPImportViewController *vc = [[TPImportViewController alloc] init];
+    [self.navigationController pushViewController:vc animated:YES];
+    [vc importPaths:[paths copy]];
+}
+
+- (NSArray<TPBackupItem *> *)itemsForSection:(NSInteger)section {
+    if (section < 0 || section >= (NSInteger)self.sections.count) return @[];
+    return self.sections[(NSUInteger)section] ?: @[];
 }
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
+    if ([self restoreMode]) return self.restoreEntries.count > 0 ? 1 : 0;
     return (NSInteger)self.sections.count;
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    NSUInteger count = self.sections[(NSUInteger)section].count;
+    if ([self restoreMode]) {
+        NSUInteger count = self.restoreEntries.count;
+        if (count <= 5) return (NSInteger)count;
+        return self.restoreExpanded ? (NSInteger)count + 1 : 6;
+    }
+    NSUInteger count = [self itemsForSection:section].count;
     if (count <= 5) return (NSInteger)count;
-    return [self.expandedSections containsObject:@(section)]
-        ? (NSInteger)count + 1 : 6; // 5 hàng + hàng xổ xuống
+    return [self.expandedSections containsObject:@(section)] ? (NSInteger)count + 1 : 6;
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    return [self headerTitleForSection:section];
+    if ([self restoreMode]) {
+        return [NSString stringWithFormat:@"Kho restore • %lu mục", (unsigned long)self.restoreEntries.count];
+    }
+    NSArray<TPBackupItem *> *items = [self itemsForSection:section];
+    TPBackupItem *first = items.firstObject;
+    if (!first) return nil;
+    unsigned long long size = [TPBackupManager totalSizeOfItems:items];
+    if (first.legacy) {
+        return [NSString stringWithFormat:@"Bản lẻ • %lu bản • %@", (unsigned long)items.count, TPSizeString(size)];
+    }
+    return [NSString stringWithFormat:@"%@ • %@ • %lu bản • %@",
+            first.sessionName, TPDateTimeString(first.date), (unsigned long)items.count, TPSizeString(size)];
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -195,7 +457,74 @@
     if (!cell) {
         cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:reuseID];
     }
-    NSArray<TPBackupItem *> *sectionItems = self.sections[(NSUInteger)indexPath.section];
+    for (UIView *sub in [cell.contentView.subviews copy]) {
+        if (sub.tag == 777) [sub removeFromSuperview];
+    }
+    cell.textLabel.textAlignment = NSTextAlignmentLeft;
+    cell.textLabel.textColor = [UIColor labelColor];
+    cell.detailTextLabel.numberOfLines = 0;
+    cell.alpha = 1.0;
+    cell.indentationLevel = 0;
+
+    if ([self restoreMode]) {
+        NSUInteger count = self.restoreEntries.count;
+        if (count > 5 && indexPath.row == (self.restoreExpanded ? (NSInteger)count : 5)) {
+            cell.textLabel.text = self.restoreExpanded
+                ? @"Thu gọn danh sách ▲"
+                : [NSString stringWithFormat:@"Còn %lu mục nữa ở dưới — bấm để xổ xuống xem ▼",
+                   (unsigned long)(count - 5)];
+            cell.textLabel.textColor = [UIColor systemBlueColor];
+            cell.textLabel.textAlignment = NSTextAlignmentCenter;
+            cell.detailTextLabel.text = nil;
+            cell.accessoryView = nil;
+            return cell;
+        }
+        if (indexPath.row < 0 || indexPath.row >= (NSInteger)count) {
+            cell.textLabel.text = nil; cell.detailTextLabel.text = nil; cell.accessoryView = nil;
+            return cell;
+        }
+        TPRestoreEntry *entry = self.restoreEntries[(NSUInteger)indexPath.row];
+        BOOL selected = [self.selectedEntryKeys containsObject:entry.key];
+        UIButton *tick = [UIButton buttonWithType:UIButtonTypeCustom];
+        tick.tag = 777;
+        tick.frame = CGRectMake(14, 14, 30, 30);
+        tick.layer.cornerRadius = 9;
+        tick.layer.borderWidth = 2;
+        UIColor *green = [UIColor colorWithRed:0.04 green:0.62 blue:0.35 alpha:1.0];
+        tick.backgroundColor = selected ? green : [UIColor clearColor];
+        tick.layer.borderColor = (selected ? green : [UIColor systemGray2Color]).CGColor;
+        [tick setTitle:selected ? @"✓" : @"" forState:UIControlStateNormal];
+        [tick setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+        tick.titleLabel.font = [UIFont boldSystemFontOfSize:19];
+        tick.userInteractionEnabled = NO;
+        [cell.contentView addSubview:tick];
+        cell.indentationLevel = 3;
+        cell.indentationWidth = 16;
+        NSString *icon = [entry.typeLabel isEqualToString:@"Thư mục đợt"] ? @"🗂️"
+            : [entry.typeLabel isEqualToString:@"File nén"] ? @"🗜️" : @"📦";
+        cell.textLabel.text = [NSString stringWithFormat:@"%@ %@", icon, entry.name ?: @""];
+        NSMutableString *detail = [NSMutableString stringWithFormat:@"%@ · %lu tweak · %@",
+            entry.typeLabel, (unsigned long)entry.tweakCount,
+            entry.hasPrefs ? @"có prefs" : @"chưa rõ prefs"];
+        if (entry.date) [detail appendFormat:@" · %@", TPDateTimeString(entry.date)];
+        if (entry.checkColor == 0) [detail appendString:@" · ● Xanh"];
+        else if (entry.checkColor == 2) [detail appendString:@" · ● Đỏ"];
+        else if (entry.checkColor == 1) [detail appendString:@" · ● Vàng"];
+        if (entry.installedDone) [detail appendString:@" · Đã cài đủ"];
+        TPScheme device = [TPSchemeUtil deviceScheme];
+        if (entry.scheme != TPSchemeUnknown && entry.scheme != device) {
+            [detail appendFormat:@"\nLệch dạng máy — sẽ tự convert sang %@ khi restore",
+             [TPSchemeUtil nameForScheme:device]];
+        } else if (entry.scheme == device) {
+            [detail appendString:@"\nĐúng dạng máy — giữ nguyên, không convert"];
+        }
+        cell.detailTextLabel.text = [detail copy];
+        cell.accessoryView = [TPSchemeUtil accessoryViewForScheme:entry.scheme trailingSymbol:nil];
+        if (entry.installedDone && !selected) cell.alpha = 0.55;
+        return cell;
+    }
+
+    NSArray<TPBackupItem *> *sectionItems = [self itemsForSection:indexPath.section];
     BOOL expanded = [self.expandedSections containsObject:@(indexPath.section)];
     if (sectionItems.count > 5 &&
         indexPath.row == (expanded ? (NSInteger)sectionItems.count : 5)) {
@@ -207,14 +536,16 @@
         cell.textLabel.textAlignment = NSTextAlignmentCenter;
         cell.detailTextLabel.text = nil;
         cell.accessoryView = nil;
-        cell.accessoryType = UITableViewCellAccessoryNone;
         return cell;
     }
-    cell.textLabel.textAlignment = NSTextAlignmentLeft;
-    cell.textLabel.textColor = [UIColor labelColor];
+    if (indexPath.row < 0 || indexPath.row >= (NSInteger)sectionItems.count) {
+        cell.textLabel.text = nil; cell.detailTextLabel.text = nil; cell.accessoryView = nil;
+        return cell;
+    }
     TPBackupItem *item = sectionItems[(NSUInteger)indexPath.row];
     cell.textLabel.text = item.displayName;
-    NSMutableString *detail = [NSMutableString stringWithFormat:@"%@  •  %@", item.version, TPSizeString(item.debSize)];
+    NSMutableString *detail = [NSMutableString stringWithFormat:@"%@  •  %@",
+        item.version, TPSizeString(item.debSize)];
     [detail appendString:item.hasPrefs ? @"  •  có prefs" : @"  •  thiếu prefs"];
     if (item.archivePath.length > 0) [detail appendString:@"  •  zip"];
     if (item.checkPercent >= 0) {
@@ -223,15 +554,35 @@
     } else if (!item.legacy) {
         [detail appendString:item.integrityOK ? @"  •  ✓ đủ file" : @"  •  ⚠ thiếu file"];
     }
+    if (!item.integrityOK && item.integrityNote.length > 0) {
+        [detail appendFormat:@"\n%@", item.integrityNote];
+    }
     cell.detailTextLabel.text = [detail copy];
-    cell.accessoryType = UITableViewCellAccessoryNone;
     cell.accessoryView = [TPSchemeUtil accessoryViewForScheme:item.scheme trailingSymbol:@"›"];
     return cell;
 }
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    NSArray<TPBackupItem *> *sectionItems = self.sections[(NSUInteger)indexPath.section];
+    if ([self restoreMode]) {
+        NSUInteger count = self.restoreEntries.count;
+        if (count > 5 && indexPath.row == (self.restoreExpanded ? (NSInteger)count : 5)) {
+            self.restoreExpanded = !self.restoreExpanded;
+            [tableView reloadData];
+            return;
+        }
+        if (indexPath.row < 0 || indexPath.row >= (NSInteger)count) return;
+        TPRestoreEntry *entry = self.restoreEntries[(NSUInteger)indexPath.row];
+        if ([self.selectedEntryKeys containsObject:entry.key]) {
+            [self.selectedEntryKeys removeObject:entry.key];
+        } else {
+            [self.selectedEntryKeys addObject:entry.key];
+        }
+        [self buildHeaderAndFooter];
+        [tableView reloadRowsAtIndexPaths:@[indexPath] withRowAnimation:UITableViewRowAnimationNone];
+        return;
+    }
+    NSArray<TPBackupItem *> *sectionItems = [self itemsForSection:indexPath.section];
     BOOL expanded = [self.expandedSections containsObject:@(indexPath.section)];
     if (sectionItems.count > 5 &&
         indexPath.row == (expanded ? (NSInteger)sectionItems.count : 5)) {
@@ -240,6 +591,7 @@
         [tableView reloadData];
         return;
     }
+    if (indexPath.row < 0 || indexPath.row >= (NSInteger)sectionItems.count) return;
     TPBackupItem *item = sectionItems[(NSUInteger)indexPath.row];
     if (item.archivePath.length > 0) {
         TPImportViewController *vc = [[TPImportViewController alloc] init];
@@ -251,39 +603,51 @@
     [self.navigationController pushViewController:vc animated:YES];
 }
 
-- (UISwipeActionsConfiguration *)tableView:(UITableView *)tableView trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath {
-    NSArray<TPBackupItem *> *sectionItems = self.sections[(NSUInteger)indexPath.section];
-    if (indexPath.row >= (NSInteger)sectionItems.count) return nil;
+- (UISwipeActionsConfiguration *)tableView:(UITableView *)tableView
+    trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath {
+    if ([self restoreMode]) return nil;
+    NSArray<TPBackupItem *> *sectionItems = [self itemsForSection:indexPath.section];
+    if (indexPath.row < 0 || indexPath.row >= (NSInteger)sectionItems.count) return nil;
     TPBackupItem *item = sectionItems[(NSUInteger)indexPath.row];
-    UIContextualAction *delete = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleDestructive title:@"Xoá" handler:^(UIContextualAction *action, UIView *sourceView, void (^completion)(BOOL)) {
-        UIAlertController *confirm = [UIAlertController alertControllerWithTitle:@"Xoá bản backup" message:[NSString stringWithFormat:@"Xoá bản backup %@ %@? File .deb và prefs kèm theo sẽ bị xoá hẳn.", item.displayName, item.version] preferredStyle:UIAlertControllerStyleAlert];
-        [confirm addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:^(UIAlertAction *a) { completion(NO); }]];
-        [confirm addAction:[UIAlertAction actionWithTitle:@"Xoá" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
-            NSString *errorMessage = nil;
-            [TPBackupManager deleteItem:item error:&errorMessage];
-            [self reload];
-            completion(YES);
-        }]];
+    UIContextualAction *delete = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleDestructive
+        title:@"Xoá" handler:^(UIContextualAction *action, UIView *sourceView, void (^completion)(BOOL)) {
+        UIAlertController *confirm = [UIAlertController alertControllerWithTitle:@"Xoá bản backup"
+            message:[NSString stringWithFormat:@"Xoá bản backup %@ %@? File .deb và prefs kèm theo sẽ bị xoá hẳn.",
+                     item.displayName, item.version]
+            preferredStyle:UIAlertControllerStyleAlert];
+        [confirm addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel
+            handler:^(UIAlertAction *a) { completion(NO); }]];
+        [confirm addAction:[UIAlertAction actionWithTitle:@"Xoá" style:UIAlertActionStyleDestructive
+            handler:^(UIAlertAction *a) {
+                NSString *errorMessage = nil;
+                [TPBackupManager deleteItem:item error:&errorMessage];
+                [self reload];
+                completion(YES);
+            }]];
         [self presentViewController:confirm animated:YES completion:nil];
     }];
-    UIContextualAction *rename = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal title:@"Đổi tên đợt" handler:^(UIContextualAction *action, UIView *sourceView, void (^completion)(BOOL)) {
+    UIContextualAction *rename = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal
+        title:@"Đổi tên đợt" handler:^(UIContextualAction *action, UIView *sourceView, void (^completion)(BOOL)) {
         UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Đổi tên thư mục đợt backup"
-                                                                       message:item.sessionName
-                                                                preferredStyle:UIAlertControllerStyleAlert];
+            message:item.sessionName preferredStyle:UIAlertControllerStyleAlert];
         [alert addTextFieldWithConfigurationHandler:^(UITextField *textField) {
             textField.text = item.sessionName;
             textField.autocapitalizationType = UITextAutocapitalizationTypeNone;
         }];
-        [alert addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:^(UIAlertAction *a) { completion(NO); }]];
-        [alert addAction:[UIAlertAction actionWithTitle:@"Đổi tên" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-            [TPBackupManager renameSession:item.sessionName toName:alert.textFields.firstObject.text ?: @""];
-            [self reload];
-            completion(YES);
-        }]];
+        [alert addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel
+            handler:^(UIAlertAction *a) { completion(NO); }]];
+        [alert addAction:[UIAlertAction actionWithTitle:@"Đổi tên" style:UIAlertActionStyleDefault
+            handler:^(UIAlertAction *a) {
+                [TPBackupManager renameSession:item.sessionName
+                                        toName:alert.textFields.firstObject.text ?: @""];
+                [self reload];
+                completion(YES);
+            }]];
         [self presentViewController:alert animated:YES completion:nil];
     }];
     rename.backgroundColor = [UIColor systemBlueColor];
-    UIContextualAction *zip = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal title:@"Nén zip" handler:^(UIContextualAction *action, UIView *sourceView, void (^completion)(BOOL)) {
+    UIContextualAction *zip = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal
+        title:@"Nén zip" handler:^(UIContextualAction *action, UIView *sourceView, void (^completion)(BOOL)) {
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
             NSString *errorMessage = nil;
             NSString *zipPath = [TPBackupManager zipSessionAtPath:[item sessionDirectory]
@@ -292,8 +656,8 @@
                 [self reload];
                 UIAlertController *alert = [UIAlertController
                     alertControllerWithTitle:zipPath ? @"Đã nén zip" : @"Nén zip thất bại"
-                                     message:zipPath ?: (errorMessage ?: @"Lỗi không rõ")
-                              preferredStyle:UIAlertControllerStyleAlert];
+                    message:zipPath ?: (errorMessage ?: @"Lỗi không rõ")
+                    preferredStyle:UIAlertControllerStyleAlert];
                 [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
                 [self presentViewController:alert animated:YES completion:nil];
                 completion(zipPath != nil);

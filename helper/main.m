@@ -247,9 +247,13 @@ static int TPCmdFlushPrefs(void) {
     return 0;
 }
 
+static NSString *TPSearchFragment = nil;
+static NSTimeInterval TPSearchDeadline = 0; // nil = khop dung ten; khac nil = chua manh ten (chu thuong)
+
 static void TPSearchRecursive(NSString *dir, NSString *fileName, NSUInteger maxResults,
                               NSMutableArray<NSString *> *results, int depth) {
-    if (results.count >= maxResults || depth > 8) return;
+    if (results.count >= maxResults || depth > 10) return;
+    if (TPSearchDeadline > 0 && [NSDate date].timeIntervalSince1970 > TPSearchDeadline) return;
     DIR *handle = opendir([dir fileSystemRepresentation]);
     if (!handle) return;
     struct dirent *entry = NULL;
@@ -259,12 +263,23 @@ static void TPSearchRecursive(NSString *dir, NSString *fileName, NSUInteger maxR
         if ([name isEqualToString:@"."] || [name isEqualToString:@".."]) continue;
         // Bỏ qua vùng snapshot/hệ thống nặng và không liên quan.
         if ([name isEqualToString:@"snapshots"] || [name isEqualToString:@"MobileSoftwareUpdate"]) continue;
+        if ([name isEqualToString:@"preboot"] || [name isEqualToString:@"cores"]) continue;
         NSString *full = [dir stringByAppendingPathComponent:name];
         struct stat st;
         if (lstat([full fileSystemRepresentation], &st) != 0) continue;
         if (S_ISDIR(st.st_mode)) {
+            // Khong chui vao ruot .app/.framework/.bundle (prefs that nam o container,
+            // khong nam trong bundle cai dat) — tru khi ten thu muc chua manh tim.
+            NSString *lowerName = name.lowercaseString;
+            if (([lowerName hasSuffix:@".app"] || [lowerName hasSuffix:@".framework"] ||
+                 [lowerName hasSuffix:@".bundle"] || [lowerName hasSuffix:@".appex"]) &&
+                !(TPSearchFragment && [lowerName containsString:TPSearchFragment])) {
+                continue;
+            }
             TPSearchRecursive(full, fileName, maxResults, results, depth + 1);
-        } else if ([name isEqualToString:fileName]) {
+        } else if (TPSearchFragment
+                       ? [name.lowercaseString containsString:TPSearchFragment]
+                       : [name isEqualToString:fileName]) {
             [results addObject:full];
         }
     }
@@ -276,12 +291,14 @@ static int TPCmdSearch(NSArray<NSString *> *args) {
     NSString *fileName = args[1];
     NSUInteger maxResults = (NSUInteger)[args[2] integerValue];
     if (fileName.length == 0 || [fileName containsString:@"/"] || maxResults == 0 || maxResults > 200) return 2;
+    // Quet toan may: moi vung du lieu nguoi dung + jbroot. Bo qua snapshot/he thong
+    // nang trong TPSearchRecursive, gioi han do sau + so ket qua + thoi gian.
     NSArray<NSString *> *roots = @[
-        @"/var/jb/Library", @"/var/jb/Applications", @"/Library", @"/Applications",
-        @"/var/mobile/Documents", @"/var/mobile/Downloads", @"/var/mobile/Library",
-        @"/var/mobile/Media",
+        @"/var/mobile", @"/var/jb", @"/var/containers", @"/var/root",
+        @"/Library", @"/private/var/mobile", @"/private/var/containers",
     ];
     NSMutableArray<NSString *> *results = [NSMutableArray array];
+    TPSearchDeadline = [NSDate date].timeIntervalSince1970 + 25.0; // tran 25 giay/lan tim
     for (NSString *root in roots) {
         TPSearchRecursive(root, fileName, maxResults, results, 0);
         if (results.count >= maxResults) break;
@@ -354,6 +371,14 @@ int main(int argc, const char *argv[]) {
         if ([command isEqualToString:@"uicache"]) return TPCmdUICache(args);
         if ([command isEqualToString:@"flush-prefs"]) return TPCmdFlushPrefs();
         if ([command isEqualToString:@"search"]) return TPCmdSearch(args);
+        if ([command isEqualToString:@"search-frag"]) {
+            // Tim theo manh ten (khong phan biet hoa thuong), chi nhan manh sach.
+            if (args.count < 3) return 2;
+            NSString *frag = [args[1] lowercaseString];
+            if (frag.length < 3 || [frag containsString:@"/"] || [frag containsString:@".."]) return 2;
+            TPSearchFragment = frag;
+            return TPCmdSearch(args);
+        }
         if ([command isEqualToString:@"dpkg-remove"]) return TPCmdDpkgRemove(args);
         fprintf(stderr, "Lenh khong duoc phep: %s\n", command.UTF8String);
         return 2;

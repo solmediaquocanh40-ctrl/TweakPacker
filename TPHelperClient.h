@@ -43,6 +43,9 @@ NS_ASSUME_NONNULL_BEGIN
                      output:(NSString * _Nullable * _Nullable)outOutput;
 // Tìm file theo tên trên toàn máy (giới hạn thư mục + số kết quả).
 // cancelFlag: con trỏ BOOL, đặt YES từ luồng khác để dừng (giết tiến trình helper).
++ (NSArray<NSString *> *)searchDeviceForFragment:(NSString *)fragment
+                                     maxResults:(NSUInteger)maxResults;
+// Tim file theo dung ten tren toan may qua helper root.
 + (NSArray<NSString *> *)searchDeviceForFileName:(NSString *)fileName
                                       maxResults:(NSUInteger)maxResults
                                       cancelFlag:(BOOL *)cancelFlag;

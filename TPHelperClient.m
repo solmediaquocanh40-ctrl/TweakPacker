@@ -189,6 +189,22 @@ extern char **environ;
     return [self runCommand:@[@"flush-prefs"] output:NULL] == 0;
 }
 
++ (NSArray<NSString *> *)searchDeviceForFragment:(NSString *)fragment
+                                     maxResults:(NSUInteger)maxResults {
+    NSString *output = nil;
+    int code = [self runCommand:@[@"search-frag", fragment ?: @"",
+                                  [NSString stringWithFormat:@"%lu", (unsigned long)maxResults]]
+                         output:&output];
+    if (code != 0 && code != 130) {
+        TPLog(@"Helper search-frag loi %d: %@ (%@)", code, fragment, output ?: @"");
+    }
+    NSMutableArray<NSString *> *paths = [NSMutableArray array];
+    for (NSString *line in [output componentsSeparatedByString:@"\n"]) {
+        if ([line hasPrefix:@"/"]) [paths addObject:line];
+    }
+    return [paths copy];
+}
+
 + (NSArray<NSString *> *)searchDeviceForFileName:(NSString *)fileName
                                       maxResults:(NSUInteger)maxResults
                                       cancelFlag:(BOOL *)cancelFlag {

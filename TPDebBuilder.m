@@ -73,7 +73,15 @@ static NSData *TPGzipData(NSData *data) {
 }
 
 - (void)addEntryWithName:(NSString *)name mode:(unsigned int)mode type:(char)type linkName:(NSString *)linkName fileData:(NSData *)fileData mtime:(long long)mtime {
-    BOOL hasData = (type == '0' || type == 'L');
+    BOOL hasData = (type == '0' || type == 'L' || type == 'K');
+    // GNU longlink cho dich symlink dai hon 100 ky tu: muc 'K' chua dich day du,
+    // dung ngay truoc muc that (truoc day bi bo qua -> bao thieu file oan).
+    if (linkName.length > 100 && type != 'K') {
+        NSMutableData *longData = [NSMutableData dataWithData:[linkName dataUsingEncoding:NSUTF8StringEncoding]];
+        [longData appendBytes:"\0" length:1];
+        [self addEntryWithName:@"././@LongLink" mode:0644 type:'K' linkName:nil fileData:longData mtime:mtime];
+        linkName = [linkName substringToIndex:100];
+    }
 
     NSString *entryName = name;
     NSString *prefix = @"";
@@ -251,6 +259,7 @@ static void TPArAppendMember(NSMutableData *archive, NSString *name, NSData *con
     for (NSDictionary *entry in entries) {
         NSString *path = entry[@"path"];
         if (path.length == 0 || [seen containsObject:path]) continue;
+        if ([path isEqualToString:@"var"] || [path isEqualToString:@"var/jb"]) continue;
         [seen addObject:path];
         NSString *typeString = entry[@"type"] ?: @"0";
         char type = typeString.length > 0 ? [typeString characterAtIndex:0] : '0';
@@ -313,6 +322,13 @@ static void TPArAppendMember(NSMutableData *archive, NSString *name, NSData *con
     for (NSString *listed in package.listedPaths) {
         NSString *debPath = [self debPathForListedPath:listed scheme:scheme];
         if (debPath.length == 0) continue;
+        // /var va /var/jb la symlink jailbreak cua may, khong phai file cua tweak:
+        // tuyet doi khong dong goi (dong vao la ghi de symlink he thong khi cai).
+        if ([debPath isEqualToString:@"var"] || [debPath isEqualToString:@"var/jb"] ||
+            [listed isEqualToString:@"/var"] || [listed isEqualToString:@"/var/jb"]) {
+            TPLog(@"Bo qua muc symlink jailbreak %@ (khong dong goi, khong tinh thieu)", listed);
+            continue;
+        }
         NSString *real = [TPDpkg realPathForListedPath:listed];
         if (!real) {
             skipped++;
@@ -338,11 +354,7 @@ static void TPArAppendMember(NSMutableData *archive, NSString *name, NSData *con
             }
             linkBuffer[n] = '\0';
             NSString *target = [NSString stringWithUTF8String:linkBuffer];
-            if (target.length > 100) {
-                TPLog(@"Bo qua symlink co dich qua dai: %@ -> %@", listed, target);
-                skipped++;
-                continue;
-            }
+            // Dich dai >100: TPTarWriter tu ghi muc GNU 'K' longlink, khong bo qua nua.
             if ([seen containsObject:debPath]) continue;
             [seen addObject:debPath];
             [dataTar addEntryWithName:debPath mode:mode type:'2' linkName:target fileData:nil mtime:(long long)st.st_mtime];

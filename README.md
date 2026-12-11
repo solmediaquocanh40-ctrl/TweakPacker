@@ -1,8 +1,14 @@
-# TweakPacker 1.2.1
+# TweakPacker 1.2.2
 
 **Backup và khôi phục tweak đã cài — đóng trọn bộ .deb kèm luôn thông số, restore ngay trên máy.**
 
 Chào mọi người, mình là Quoc. TweakPacker là app mình viết cho chính mình trước, vì mình vọc tweak gần như mỗi ngày và gặp đi gặp lại mấy chuyện rất khó chịu: cài thử một tweak, chỉnh thông số tới lui cả buổi mới ưng, hôm sau gỡ ra thử cái khác, tới lúc muốn quay lại thì phải cài lại từ đầu rồi chỉnh lại từ đầu. Có tweak thì repo đóng cửa mất tiêu, file .deb ngày xưa không còn chỗ nào tải lại nữa. IAmLazy trên thị trường cũng làm được chuyện đóng gói lại, nhưng mình muốn một bản của riêng mình: chọn được từng tweak, backup luôn cả thông số đã chỉnh, và quan trọng nhất là khôi phục lại được ngay trong app chứ không phải lọ mọ chép file bằng Filza. Thế là có TweakPacker.
+
+## Có gì mới ở 1.2.2
+- Sửa báo "thiếu 1 file" oan: /var/jb là symlink jailbreak, không còn bị tính thiếu; symlink đích dài được đóng gói bằng GNU longlink. Mọi báo thiếu file đều liệt kê tên + đường dẫn đầy đủ + loại file.
+- Rà prefs toàn máy qua helper root: container app, group container, Application Support, Documents, file .json/.db, entry PreferenceLoader; nút "Tìm prefs toàn máy" ở trang chi tiết tweak, hiện mọi đường dẫn tìm thấy.
+- Sửa văng khi lọc Roothide/Rootful lúc kho trống; thanh lọc luôn hiện, có trạng thái trống; rà chốt chặn danh sách trống mọi màn.
+- Thêm thẻ Kho restore trong tab Kho backup: toàn bộ thư mục đợt/file nén/.deb lẻ nằm sẵn, tick chọn to, chọn tất cả, lọc dạng máy có đếm, lệch dạng tự convert khi restore.
 
 ## Có gì mới ở 1.2.1
 

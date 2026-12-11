@@ -84,6 +84,7 @@
             @[@"Dung lượng .deb", [NSString stringWithFormat:@"%@ → %@", TPSizeString(self.itemA.debSize), TPSizeString(self.itemB.debSize)]],
             @[@"Kết luận", (self.added.count == 0 && self.removed.count == 0 && self.changed.count == 0) ? @"Hai bản giống hệt nhau về danh sách file" : @"Hai bản có khác nhau, chi tiết bên dưới"],
         ];
+        if (indexPath.row < 0 || indexPath.row >= (NSInteger)rows.count) return cell;
         cell.textLabel.text = rows[(NSUInteger)indexPath.row][0];
         cell.textLabel.font = [UIFont boldSystemFontOfSize:14];
         cell.detailTextLabel.text = rows[(NSUInteger)indexPath.row][1];

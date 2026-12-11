@@ -280,7 +280,11 @@
         struct stat st;
         if (lstat([real fileSystemRepresentation], &st) != 0) continue;
         if (S_ISREG(st.st_mode) || S_ISLNK(st.st_mode)) {
-            [expected addObject:[TPDebBuilder debPathForListedPath:listed scheme:scheme]];
+            NSString *debPath = [TPDebBuilder debPathForListedPath:listed scheme:scheme];
+            // /var, /var/jb la symlink jailbreak: khong dong goi, khong tinh la thieu.
+            if ([debPath isEqualToString:@"var"] || [debPath isEqualToString:@"var/jb"] ||
+                [listed isEqualToString:@"/var"] || [listed isEqualToString:@"/var/jb"]) continue;
+            [expected addObject:debPath];
         }
     }
     for (NSDictionary *extra in extraEntries) {
@@ -309,13 +313,43 @@
     NSMutableSet<NSString *> *missing = [expected mutableCopy];
     [missing minusSet:foundPaths];
     BOOL integrityOK = reader != nil && missing.count == 0;
+    // Liet ke tung file thieu: ten + duong dan day du + loai — khong bao gio chi bao so luong.
+    NSMutableArray<NSDictionary *> *missingFiles = [NSMutableArray array];
+    for (NSString *path in [missing.allObjects sortedArrayUsingSelector:@selector(compare:)]) {
+        NSString *full = [@"/" stringByAppendingString:path];
+        NSString *type = [path hasSuffix:@".dylib"] ? @"thư viện tweak (.dylib)"
+            : [path hasSuffix:@".plist"] ? @"file cấu hình (.plist)"
+            : [path containsString:@".bundle/"] ? @"file trong bundle cài đặt"
+            : [path containsString:@".app/"] ? @"file trong app đi kèm"
+            : @"file của tweak";
+        [missingFiles addObject:@{ @"name": path.lastPathComponent ?: path,
+                                   @"path": full, @"type": type }];
+        TPLog(@"Backup %@: THIEU file %@ (%@) — duong dan du kien %@", package.packageID,
+              path.lastPathComponent, type, full);
+    }
+    NSString *missingDetail = @"";
+    if (missingFiles.count > 0) {
+        NSMutableArray<NSString *> *lines = [NSMutableArray array];
+        for (NSDictionary *m in missingFiles) {
+            [lines addObject:[NSString stringWithFormat:@"%@ (%@) tại %@", m[@"name"], m[@"type"], m[@"path"]]];
+        }
+        missingDetail = [NSString stringWithFormat:@"Thiếu %lu file: %@",
+                         (unsigned long)missingFiles.count,
+                         [lines componentsJoinedByString:@"; "]];
+    }
     NSString *prefsNote = nil;
     if (!prefsScanned) {
         prefsNote = @"không kèm prefs (theo tuỳ chọn)";
     } else if (prefsBackups.count > 0) {
-        prefsNote = [NSString stringWithFormat:@"có %lu file prefs", (unsigned long)prefsBackups.count];
+        NSMutableArray<NSString *> *paths = [NSMutableArray array];
+        for (NSDictionary *p in prefsBackups) [paths addObject:p[@"source"] ?: @""];
+        prefsNote = [NSString stringWithFormat:@"có %lu file prefs: %@",
+                     (unsigned long)prefsBackups.count,
+                     [paths componentsJoinedByString:@", "]];
     } else {
-        prefsNote = @"tweak chưa có file prefs trên máy (đã rà kỹ, không phải lỗi)";
+        prefsNote = [NSString stringWithFormat:
+            @"không thấy file prefs. Đã rà: %@. Nếu anh đã chỉnh tay tweak này, bấm 'Tìm prefs toàn máy' ở trang chi tiết tweak.",
+            [TPDpkg lastPrefsSearchReport]];
     }
     NSString *integrityNote = nil;
     if (reader == nil) {
@@ -325,8 +359,8 @@
         integrityNote = [NSString stringWithFormat:@"Đủ %lu/%lu file · %@",
                          (unsigned long)foundPaths.count, (unsigned long)expected.count, prefsNote];
     } else {
-        integrityNote = [NSString stringWithFormat:@"Thiếu %lu file so với danh sách gốc (%lu) · %@",
-                         (unsigned long)missing.count, (unsigned long)expected.count, prefsNote];
+        integrityNote = [NSString stringWithFormat:@"%@ (danh sách gốc %lu file) · %@",
+                         missingDetail, (unsigned long)expected.count, prefsNote];
     }
 
     NSDate *now = [NSDate date];
@@ -374,6 +408,7 @@
         @"prefs": [prefsBackups copy],
         @"data": [dataBackups copy],
         @"files": [fileList copy],
+        @"missingFiles": [missingFiles copy],
         @"depends": package.dependsRaw ?: @"",
         @"conflicts": package.conflictsRaw ?: @"",
         @"originSourceName": item.originSourceName ?: @"",
@@ -384,7 +419,7 @@
         @"checkPercent": @(item.checkPercent),
         @"checkColor": @(item.checkColor),
         @"convertWarnings": convertWarnings ?: @[],
-        @"appVersion": @"1.2.1",
+        @"appVersion": @"1.2.2",
     };
     NSString *manifestPath = [sessionDirectory stringByAppendingPathComponent:
                               [package.packageID stringByAppendingString:@".manifest.json"]];

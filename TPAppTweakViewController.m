@@ -174,10 +174,12 @@
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    if (section < 0 || section >= (NSInteger)self.visibleSections.count) return 0;
     return (NSInteger)[self.visibleSections[(NSUInteger)section][@"tweaks"] count];
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+    if (section < 0 || section >= (NSInteger)self.visibleSections.count) return nil;
     NSDictionary *model = self.visibleSections[(NSUInteger)section];
     NSString *kind = model[@"kind"];
     if ([kind isEqualToString:@"system"]) return @"Toàn hệ thống (chích vào mọi app)";
@@ -223,7 +225,10 @@
     if (!cell) {
         cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:reuseID];
     }
-    TPInjectedTweak *tweak = self.visibleSections[(NSUInteger)indexPath.section][@"tweaks"][(NSUInteger)indexPath.row];
+    if (indexPath.section < 0 || indexPath.section >= (NSInteger)self.visibleSections.count) return cell;
+    NSArray *tweaks = self.visibleSections[(NSUInteger)indexPath.section][@"tweaks"];
+    if (indexPath.row < 0 || indexPath.row >= (NSInteger)tweaks.count) return cell;
+    TPInjectedTweak *tweak = tweaks[(NSUInteger)indexPath.row];
     cell.textLabel.text = tweak.displayName;
     cell.detailTextLabel.text = [self subtitleForTweak:tweak];
     cell.detailTextLabel.numberOfLines = 2;
@@ -235,7 +240,10 @@
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    TPInjectedTweak *tweak = self.visibleSections[(NSUInteger)indexPath.section][@"tweaks"][(NSUInteger)indexPath.row];
+    if (indexPath.section < 0 || indexPath.section >= (NSInteger)self.visibleSections.count) return;
+    NSArray *tweaks = self.visibleSections[(NSUInteger)indexPath.section][@"tweaks"];
+    if (indexPath.row < 0 || indexPath.row >= (NSInteger)tweaks.count) return;
+    TPInjectedTweak *tweak = tweaks[(NSUInteger)indexPath.row];
     [self showTweakDetail:tweak];
 }
 

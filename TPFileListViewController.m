@@ -35,6 +35,7 @@
         cell.textLabel.numberOfLines = 2;
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
     }
+    if (indexPath.row < 0 || indexPath.row >= (NSInteger)self.entries.count) return cell;
     NSDictionary *entry = self.entries[(NSUInteger)indexPath.row];
     cell.textLabel.text = entry[@"path"] ?: @"";
     NSString *type = entry[@"type"];

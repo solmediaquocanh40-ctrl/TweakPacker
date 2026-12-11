@@ -99,13 +99,17 @@
     cell.selectionStyle = UITableViewCellSelectionStyleNone;
     cell.textLabel.textColor = [UIColor labelColor];
     if (indexPath.section == 0) {
-        NSArray<NSString *> *row = [self infoRows][(NSUInteger)indexPath.row];
+        NSArray *infoRows = [self infoRows];
+        if (indexPath.row < 0 || indexPath.row >= (NSInteger)infoRows.count) return cell;
+        NSArray<NSString *> *row = infoRows[(NSUInteger)indexPath.row];
         cell.textLabel.text = row[0];
         cell.textLabel.font = [UIFont boldSystemFontOfSize:14];
         cell.detailTextLabel.text = row[1];
         cell.detailTextLabel.numberOfLines = 0;
     } else {
-        NSString *action = [self actionRows][(NSUInteger)indexPath.row];
+        NSArray *actionRows = [self actionRows];
+        if (indexPath.row < 0 || indexPath.row >= (NSInteger)actionRows.count) return cell;
+        NSString *action = actionRows[(NSUInteger)indexPath.row];
         cell.textLabel.text = action;
         cell.textLabel.font = [UIFont systemFontOfSize:15];
         cell.detailTextLabel.text = nil;
@@ -125,7 +129,9 @@
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     if (indexPath.section != 1) return;
-    NSString *action = [self actionRows][(NSUInteger)indexPath.row];
+    NSArray *actionRows = [self actionRows];
+    if (indexPath.row < 0 || indexPath.row >= (NSInteger)actionRows.count) return;
+    NSString *action = actionRows[(NSUInteger)indexPath.row];
     if ([action hasPrefix:@"Kiểm tra"]) {
         TPCheckViewController *vc = [[TPCheckViewController alloc] init];
         [self.navigationController pushViewController:vc animated:YES];

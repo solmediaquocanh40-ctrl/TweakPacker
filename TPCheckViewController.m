@@ -410,7 +410,6 @@
             cell.detailTextLabel.text = nil;
             return cell;
         }
-        if (indexPath.row < 0 || indexPath.row >= (NSInteger)self.khoItems.count) return;
         TPBackupItem *item = self.khoItems[(NSUInteger)indexPath.row];
         cell.textLabel.text = item.displayName;
         cell.detailTextLabel.text = [NSString stringWithFormat:@"%@ · %@ · %@",
@@ -499,6 +498,7 @@
         return;
     }
     if (!self.result) {
+        if (indexPath.row < 0 || indexPath.row >= (NSInteger)self.khoItems.count) return;
         TPBackupItem *item = self.khoItems[(NSUInteger)indexPath.row];
         if (item.archivePath.length > 0) {
             UIAlertController *alert = [UIAlertController

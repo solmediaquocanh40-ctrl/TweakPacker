@@ -17,8 +17,25 @@
 - (void)pickFileTapped;
 - (void)typePathTapped;
 - (void)exportReportTapped;
+- (void)deleteCheckedBackupTapped;
+- (NSUInteger)detailCountForSection:(NSInteger)section;
+- (NSArray<NSDictionary *> *)extraAndMismatched;
 - (void)openPathForMissing:(NSDictionary *)missing;
 - (void)searchMissing:(NSDictionary *)missing;
+- (UISwipeActionsConfiguration *)tableView:(UITableView *)tableView
+    trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath {
+    if (!self.result) return nil;
+    if (indexPath.section != 0 && indexPath.section != 5) return nil;
+    UIContextualAction *delete = [UIContextualAction
+        contextualActionWithStyle:UIContextualActionStyleDestructive
+        title:@"Xoá" handler:^(UIContextualAction *action, UIView *sourceView,
+                               void (^completion)(BOOL)) {
+        [self deleteCheckedBackupTapped];
+        completion(YES);
+    }];
+    return [UISwipeActionsConfiguration configurationWithActions:@[delete]];
+}
+
 @end
 
 @implementation TPCheckViewController
@@ -87,6 +104,7 @@
         TPCheckResult *result = [TPCheck checkDebAtPath:path item:item];
         dispatch_async(dispatch_get_main_queue(), ^{
             self.result = result;
+            [self.expandedSections removeAllObjects];
             [self.tableView reloadData];
             [self.tableView setContentOffset:CGPointZero animated:YES];
         });
@@ -170,6 +188,75 @@
     share.popoverPresentationController.sourceRect = CGRectMake(self.view.bounds.size.width / 2.0,
                                                                 self.view.bounds.size.height / 2.0, 1, 1);
     TPPresentDelayed(self, share);
+}
+
+- (NSArray<NSDictionary *> *)extraAndMismatched {
+    NSMutableArray<NSDictionary *> *rows = [NSMutableArray array];
+    for (NSDictionary *e in self.result.extraFiles ?: @[]) {
+        [rows addObject:@{ @"name": [NSString stringWithFormat:@"Thừa: %@", e[@"name"] ?: @"?"],
+                           @"path": e[@"path"] ?: @"", @"type": e[@"type"] ?: @"",
+                           @"detail": e[@"detail"] ?: @"" }];
+    }
+    for (NSDictionary *m in self.result.mismatchedFiles ?: @[]) {
+        [rows addObject:@{ @"name": [NSString stringWithFormat:@"Lệch: %@", m[@"name"] ?: @"?"],
+                           @"path": m[@"path"] ?: @"", @"type": m[@"type"] ?: @"",
+                           @"detail": m[@"detail"] ?: @"" }];
+    }
+    return [rows copy];
+}
+
+- (NSUInteger)detailCountForSection:(NSInteger)section {
+    if (!self.result) return self.khoItems.count;
+    switch (section) {
+        case 1: return self.result.checklist.count;
+        case 2: return self.result.missingFiles.count;
+        case 3: return [self extraAndMismatched].count;
+        case 4: return self.result.warnings.count;
+        default: return 0;
+    }
+}
+
+- (void)deleteCheckedBackupTapped {
+    if (!self.result) return;
+    NSString *name = [NSString stringWithFormat:@"%@ %@",
+                      self.result.displayName ?: @"", self.result.version ?: @""];
+    UIAlertController *confirm = [UIAlertController
+        alertControllerWithTitle:@"Xoá bản backup này?"
+        message:[NSString stringWithFormat:
+                 @"Xoá bản backup %@?\n\nChỉ xoá file backup trong kho, "
+                 @"không gỡ tweak khỏi máy. Xoá xong không khôi phục được.", name]
+        preferredStyle:UIAlertControllerStyleAlert];
+    [confirm addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
+    __weak typeof(self) weakSelf = self;
+    [confirm addAction:[UIAlertAction actionWithTitle:@"Xoá"
+        style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+        NSString *errorMessage = nil;
+        BOOL ok = NO;
+        if (weakSelf.currentItem) {
+            ok = [TPBackupManager deleteItem:weakSelf.currentItem error:&errorMessage];
+        } else if (weakSelf.result.debPath.length > 0) {
+            ok = [TPBackupManager deleteBackupPaths:@[weakSelf.result.debPath]
+                                               error:&errorMessage] >= 0;
+        }
+        if (ok) {
+            weakSelf.result = nil;
+            weakSelf.currentItem = nil;
+            [weakSelf.expandedSections removeAllObjects];
+            [[NSFileManager defaultManager] removeItemAtPath:
+                [[TPBackupManager backupRoot]
+                 stringByAppendingPathComponent:@"check-session.json"] error:nil];
+            weakSelf.khoItems = [TPBackupManager allItems];
+            [weakSelf.tableView reloadData];
+        } else {
+            UIAlertController *alert = [UIAlertController
+                alertControllerWithTitle:@"Xoá chưa xong"
+                message:errorMessage ?: @"File không nằm trong kho backup nên không xoá tại đây được."
+                preferredStyle:UIAlertControllerStyleAlert];
+            [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+            [weakSelf presentViewController:alert animated:YES completion:nil];
+        }
+    }]];
+    [self presentViewController:confirm animated:YES completion:nil];
 }
 
 - (void)openPathForMissing:(NSDictionary *)missing {
@@ -321,18 +408,25 @@
 #pragma mark - Bảng
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
-    return self.result ? 5 : 1;
+    return self.result ? 6 : 1;
 }
 
+// 1.2.6: chi tiet thu gon mac dinh — 1 tweak khong keo dai ca man hinh.
+// Moi muc chi tiet chi 1 hang tom tat, bam moi xo xuong xem tung dong.
 - (NSInteger)collapsedRowCount:(NSUInteger)count section:(NSInteger)section {
-    if (count <= 5) return (NSInteger)MAX(count, 1);
-    return [self.expandedSections containsObject:@(section)] ? (NSInteger)count + 1 : 6;
+    if (count == 0) return 1;
+    return [self.expandedSections containsObject:@(section)] ? (NSInteger)count + 1 : 1;
 }
 
 - (BOOL)isExpandFooterRow:(NSIndexPath *)indexPath count:(NSUInteger)count {
-    if (count <= 5) return NO;
+    if (!self.result) {
+        if (count <= 5) return NO;
+        BOOL expanded = [self.expandedSections containsObject:@(indexPath.section)];
+        return indexPath.row == (expanded ? (NSInteger)count : 5);
+    }
+    if (indexPath.section < 1 || indexPath.section > 4 || count == 0) return NO;
     BOOL expanded = [self.expandedSections containsObject:@(indexPath.section)];
-    return indexPath.row == (expanded ? (NSInteger)count : 5);
+    return expanded ? indexPath.row == (NSInteger)count : indexPath.row == 0;
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
@@ -345,8 +439,9 @@
         case 0: return 1;
         case 1: return [self collapsedRowCount:self.result.checklist.count section:1];
         case 2: return [self collapsedRowCount:self.result.missingFiles.count section:2];
-        case 3: return [self collapsedRowCount:self.result.warnings.count section:3];
-        default: return 1;
+        case 3: return [self collapsedRowCount:[self extraAndMismatched].count section:3];
+        case 4: return [self collapsedRowCount:self.result.warnings.count section:4];
+        default: return 2;
     }
 }
 
@@ -360,9 +455,11 @@
                         (unsigned long)self.result.checklist.count];
         case 2: return [NSString stringWithFormat:@"File thiếu (%lu)",
                         (unsigned long)self.result.missingFiles.count];
-        case 3: return [NSString stringWithFormat:@"Cảnh báo (%lu)",
+        case 3: return [NSString stringWithFormat:@"File thừa / lệch (%lu)",
+                        (unsigned long)[self extraAndMismatched].count];
+        case 4: return [NSString stringWithFormat:@"Cảnh báo (%lu)",
                         (unsigned long)self.result.warnings.count];
-        default: return @"Báo cáo";
+        default: return @"Thao tác";
     }
 }
 
@@ -387,17 +484,16 @@
     for (UIView *subview in [cell.contentView.subviews copy]) {
         if (subview.tag == 777) [subview removeFromSuperview];
     }
-    NSUInteger sectionCount = 0;
-    if (!self.result) sectionCount = self.khoItems.count;
-    else if (indexPath.section == 1) sectionCount = self.result.checklist.count;
-    else if (indexPath.section == 2) sectionCount = self.result.missingFiles.count;
-    else if (indexPath.section == 3) sectionCount = self.result.warnings.count;
+    NSUInteger sectionCount = [self detailCountForSection:indexPath.section];
     if ([self isExpandFooterRow:indexPath count:sectionCount]) {
         BOOL expanded = [self.expandedSections containsObject:@(indexPath.section)];
         cell.textLabel.text = expanded
             ? @"Thu gọn danh sách ▲"
-            : [NSString stringWithFormat:@"Còn %lu mục nữa ở dưới — bấm để xổ xuống xem ▼",
-               (unsigned long)(sectionCount - 5)];
+            : (self.result
+               ? [NSString stringWithFormat:@"%lu mục — bấm để xổ xuống xem ▼",
+                  (unsigned long)sectionCount]
+               : [NSString stringWithFormat:@"Còn %lu mục nữa ở dưới — bấm để xổ xuống xem ▼",
+                  (unsigned long)(sectionCount - 5)]);
         cell.textLabel.textColor = [UIColor systemBlueColor];
         cell.textLabel.textAlignment = NSTextAlignmentCenter;
         cell.detailTextLabel.text = nil;
@@ -423,8 +519,14 @@
         cell.textLabel.text = [NSString stringWithFormat:@"%@ %@ — %ld%%",
                                self.result.displayName, self.result.version, (long)self.result.percent];
         cell.textLabel.font = [UIFont boldSystemFontOfSize:17];
-        cell.detailTextLabel.text = [NSString stringWithFormat:@"%@\n%@",
-                                     [self.result colorName], self.result.debPath.lastPathComponent];
+        cell.detailTextLabel.text = [NSString stringWithFormat:
+            @"%@\nThiếu %lu · thừa %lu · lệch %lu · cảnh báo %lu\n%@",
+            [self.result colorName],
+            (unsigned long)self.result.missingFiles.count,
+            (unsigned long)self.result.extraFiles.count,
+            (unsigned long)self.result.mismatchedFiles.count,
+            (unsigned long)self.result.warnings.count,
+            self.result.debPath.lastPathComponent];
         cell.accessoryView = [TPSchemeUtil badgeViewForScheme:self.result.scheme];
         UIProgressView *bar = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
         bar.tag = 777;
@@ -461,6 +563,21 @@
         return cell;
     }
     if (indexPath.section == 3) {
+        NSArray<NSDictionary *> *rows = [self extraAndMismatched];
+        if (rows.count == 0) {
+            cell.textLabel.text = @"Không thừa/lệch file nào";
+            cell.detailTextLabel.text = nil;
+            return cell;
+        }
+        NSDictionary *row = rows[(NSUInteger)indexPath.row];
+        cell.textLabel.text = row[@"name"];
+        cell.detailTextLabel.text = [NSString stringWithFormat:@"%@\n%@%@",
+                                     row[@"type"], row[@"path"],
+                                     [row[@"detail"] length] > 0
+                                         ? [NSString stringWithFormat:@"\n%@", row[@"detail"]] : @""];
+        return cell;
+    }
+    if (indexPath.section == 4) {
         if (self.result.warnings.count == 0) {
             cell.textLabel.text = @"Không có cảnh báo";
             cell.detailTextLabel.text = nil;
@@ -471,8 +588,13 @@
         cell.detailTextLabel.text = nil;
         return cell;
     }
-    cell.textLabel.text = @"Xuất báo cáo kiểm tra…";
-    cell.textLabel.textColor = [UIColor systemBlueColor];
+    if (indexPath.row == 0) {
+        cell.textLabel.text = @"Xuất báo cáo kiểm tra…";
+        cell.textLabel.textColor = [UIColor systemBlueColor];
+    } else {
+        cell.textLabel.text = @"Xoá bản backup này";
+        cell.textLabel.textColor = [UIColor systemRedColor];
+    }
     cell.detailTextLabel.text = nil;
     return cell;
 }
@@ -484,11 +606,7 @@
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    NSUInteger sectionCount = 0;
-    if (!self.result) sectionCount = self.khoItems.count;
-    else if (indexPath.section == 1) sectionCount = self.result.checklist.count;
-    else if (indexPath.section == 2) sectionCount = self.result.missingFiles.count;
-    else if (indexPath.section == 3) sectionCount = self.result.warnings.count;
+    NSUInteger sectionCount = [self detailCountForSection:indexPath.section];
     if ([self isExpandFooterRow:indexPath count:sectionCount]) {
         if ([self.expandedSections containsObject:@(indexPath.section)]) {
             [self.expandedSections removeObject:@(indexPath.section)];
@@ -540,8 +658,9 @@
         [self presentViewController:sheet animated:YES completion:nil];
         return;
     }
-    if (indexPath.section == 4) {
-        [self exportReportTapped];
+    if (indexPath.section == 5) {
+        if (indexPath.row == 0) [self exportReportTapped];
+        else [self deleteCheckedBackupTapped];
     }
 }
 

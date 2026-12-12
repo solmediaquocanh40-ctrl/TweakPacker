@@ -24,6 +24,10 @@ typedef NS_ENUM(NSInteger, TPCheckColor) {
 @property (nonatomic, copy) NSArray<NSDictionary *> *checklist;
 // File thiếu: [{name, path (đường dẫn gốc dự kiến), type}]
 @property (nonatomic, copy) NSArray<NSDictionary *> *missingFiles;
+// File thừa so với danh sách gốc: [{name, path, type, detail}]
+@property (nonatomic, copy) NSArray<NSDictionary *> *extraFiles;
+// File lệch dung lượng/SHA-256: [{name, path, type, detail}]
+@property (nonatomic, copy) NSArray<NSDictionary *> *mismatchedFiles;
 // Cảnh báo an toàn / convert.
 @property (nonatomic, copy) NSArray<NSString *> *warnings;
 // Tung khoan tru diem kem ly do: [{points, reason}] — khong con diem tru kho hieu.

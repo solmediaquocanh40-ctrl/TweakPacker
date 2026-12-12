@@ -10,6 +10,17 @@ NS_ASSUME_NONNULL_BEGIN
 // Trả [{name, url}] đã chống trùng theo URL, sắp theo tên.
 + (NSArray<NSDictionary<NSString *, NSString *> *> *)currentRepos;
 
+// Tick chọn repo để xuất/kèm zip backup. Mặc định tick tất cả;
+// chỉ lưu danh sách repo anh BỎ tick, repo mới thêm sau tự được tick.
++ (BOOL)isRepoSelected:(NSDictionary<NSString *, NSString *> *)repo;
++ (void)setRepo:(NSDictionary<NSString *, NSString *> *)repo selected:(BOOL)selected;
++ (void)selectAllRepos;
++ (void)deselectAllRepos:(NSArray<NSDictionary<NSString *, NSString *> *> *)repos;
++ (NSArray<NSDictionary<NSString *, NSString *> *> *)selectedReposFrom:
+    (NSArray<NSDictionary<NSString *, NSString *> *> *)repos;
+// Repo đã tick trong toàn bộ repo Sileo hiện tại.
++ (NSArray<NSDictionary<NSString *, NSString *> *> *)selectedCurrentRepos;
+
 // Công tắc kèm file repo vào zip backup tweak (mặc định BẬT, nhớ lựa chọn).
 + (BOOL)includeInBackupZip;
 + (void)setIncludeInBackupZip:(BOOL)include;

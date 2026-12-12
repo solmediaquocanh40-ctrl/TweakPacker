@@ -26,11 +26,27 @@
          row[@"title"] ?: @"",
          [row[@"detail"] length] > 0 ? [NSString stringWithFormat:@" — %@", row[@"detail"]] : @""];
     }
-    if (self.missingFiles.count > 0) {
-        [text appendString:@"\nFile thiếu:\n"];
-        for (NSDictionary *missing in self.missingFiles) {
-            [text appendFormat:@"- %@ (%@)\n", missing[@"path"] ?: missing[@"name"], missing[@"type"] ?: @""];
-        }
+    [text appendFormat:@"\nRà sâu từng file: thiếu %lu · thừa %lu · lệch dung lượng/SHA %lu\n",
+     (unsigned long)self.missingFiles.count, (unsigned long)self.extraFiles.count,
+     (unsigned long)self.mismatchedFiles.count];
+    [text appendString:@"\nFile thiếu:\n"];
+    if (self.missingFiles.count == 0) [text appendString:@"- Không thiếu file nào\n"];
+    for (NSDictionary *missing in self.missingFiles) {
+        [text appendFormat:@"- %@ — %@ (%@)\n", missing[@"name"] ?: @"?",
+         missing[@"path"] ?: @"?", missing[@"type"] ?: @""];
+    }
+    [text appendString:@"\nFile thừa:\n"];
+    if (self.extraFiles.count == 0) [text appendString:@"- Không thừa file nào\n"];
+    for (NSDictionary *extra in self.extraFiles) {
+        [text appendFormat:@"- %@ — %@ (%@)%@\n", extra[@"name"] ?: @"?",
+         extra[@"path"] ?: @"?", extra[@"type"] ?: @"",
+         [extra[@"detail"] length] > 0 ? [NSString stringWithFormat:@" — %@", extra[@"detail"]] : @""];
+    }
+    [text appendString:@"\nFile lệch dung lượng/SHA-256:\n"];
+    if (self.mismatchedFiles.count == 0) [text appendString:@"- Không lệch file nào\n"];
+    for (NSDictionary *m in self.mismatchedFiles) {
+        [text appendFormat:@"- %@ — %@ (%@) — %@\n", m[@"name"] ?: @"?",
+         m[@"path"] ?: @"?", m[@"type"] ?: @"", m[@"detail"] ?: @""];
     }
     if (self.deductions.count > 0) {
         [text appendString:@"\nTrừ điểm (từng khoản kèm lý do):\n"];
@@ -109,6 +125,9 @@
     result.debPath = debPath;
     NSMutableArray<NSDictionary *> *checklist = [NSMutableArray array];
     NSMutableArray<NSDictionary *> *missing = [NSMutableArray array];
+    NSMutableArray<NSDictionary *> *extraFiles = [NSMutableArray array];
+    NSMutableArray<NSDictionary *> *mismatched = [NSMutableArray array];
+    NSMutableSet<NSString *> *expectedNeutral = [NSMutableSet set];
     NSMutableArray<NSString *> *warnings = [NSMutableArray array];
     BOOL critical = NO;
     __block NSInteger score = 100;
@@ -131,6 +150,8 @@
                 detail:readError.localizedDescription ?: @"Không đọc được gói"];
         result.checklist = [checklist copy];
         result.missingFiles = @[];
+        result.extraFiles = @[];
+        result.mismatchedFiles = @[];
         result.warnings = @[@"Gói hỏng hoặc dùng kiểu nén máy chưa đọc được — không nên cài."];
         result.percent = 0;
         result.deductions = @[@{ @"points": @100,
@@ -178,6 +199,7 @@
             if (![type isEqualToString:@"0"] && ![type isEqualToString:@"2"]) continue;
             NSString *neutral = [TPConvert neutralPathForDebPath:file[@"path"] ?: @""];
             if ([neutral isEqualToString:@"var"] || [neutral isEqualToString:@"var/jb"]) continue;
+            [expectedNeutral addObject:neutral];
             if (![neutralPaths containsObject:neutral]) {
                 missingCount++;
                 [missing addObject:@{
@@ -188,6 +210,13 @@
             } else if (file[@"size"] && sizeByNeutral[neutral] &&
                        ![file[@"size"] isEqualToNumber:sizeByNeutral[neutral]]) {
                 sizeDiffCount++;
+                [mismatched addObject:@{
+                    @"name": neutral.lastPathComponent ?: neutral,
+                    @"path": [@"/" stringByAppendingString:neutral],
+                    @"type": [self typeNameForPath:neutral],
+                    @"detail": [NSString stringWithFormat:@"dung lượng manifest %@ byte, trong .deb %@ byte",
+                                file[@"size"], sizeByNeutral[neutral]],
+                }];
             }
             // Hash trong manifest (bản 1.2.1 trở đi).
             NSString *expectedHash = file[@"sha256"];
@@ -198,6 +227,12 @@
                         NSString *hash = data ? [TPArchive sha256HexForData:data] : nil;
                         if (hash && ![hash isEqualToString:expectedHash]) {
                             critical = YES;
+                            [mismatched addObject:@{
+                                @"name": neutral.lastPathComponent ?: neutral,
+                                @"path": [@"/" stringByAppendingString:neutral],
+                                @"type": [self typeNameForPath:neutral],
+                                @"detail": @"sai mã kiểm tra SHA-256 so với manifest — file có thể đã hỏng",
+                            }];
                             [warnings addObject:[NSString stringWithFormat:
                                 @"File %@ sai mã kiểm tra SHA-256 so với manifest — file có thể đã hỏng.", neutral]];
                         }
@@ -212,10 +247,13 @@
                                 : [self missingDetailText:missing]];
         if (!complete) { deduct(35, [self missingDetailText:missing]); critical = YES; }
         if (sizeDiffCount > 0) {
-            deduct(10, [NSString stringWithFormat:@"%lu file khác dung lượng so với manifest",
-                        (unsigned long)sizeDiffCount]);
-            [warnings addObject:[NSString stringWithFormat:@"%lu file khác dung lượng so với manifest.",
-                                 (unsigned long)sizeDiffCount]];
+            NSMutableArray<NSString *> *lines = [NSMutableArray array];
+            for (NSDictionary *m in mismatched) {
+                [lines addObject:[NSString stringWithFormat:@"%@ (%@)", m[@"path"], m[@"detail"]]];
+            }
+            deduct(10, [NSString stringWithFormat:@"%lu file lệch so với manifest: %@",
+                        (unsigned long)sizeDiffCount, [lines componentsJoinedByString:@"; "]]);
+            [warnings addObjectsFromArray:lines];
         }
     } else {
         // Đối chiếu bản đang cài nếu trùng package.
@@ -233,6 +271,7 @@
                 if (!S_ISREG(st.st_mode) && !S_ISLNK(st.st_mode)) continue;
                 if ([neutral isEqualToString:@"var"] || [neutral isEqualToString:@"var/jb"] ||
                     [listed isEqualToString:@"/var"] || [listed isEqualToString:@"/var/jb"]) continue;
+                [expectedNeutral addObject:neutral];
                 if (![neutralPaths containsObject:neutral]) {
                     missingCount++;
                     [missing addObject:@{
@@ -251,6 +290,52 @@
             [self addCheck:checklist title:@"Đối chiếu đủ file" ok:YES
                     detail:@"Chưa cài trên máy và không có manifest — chỉ kiểm cấu trúc nội bộ"];
             deduct(5, @"không có manifest và chưa cài trên máy nên không đối chiếu đủ file được");
+        }
+    }
+
+    // File thừa: có trong .deb nhưng không có trong danh sách gốc
+    // (manifest/bản đang cài). Prefs nhúng kèm theo vẫn liệt kê rõ,
+    // ghi chú là prefs kèm theo chứ không trừ điểm oan.
+    if (expectedNeutral.count > 0) {
+        NSMutableArray<NSString *> *extraSorted =
+            [[neutralPaths.allObjects sortedArrayUsingSelector:@selector(compare:)] mutableCopy];
+        for (NSString *neutral in extraSorted) {
+            if ([expectedNeutral containsObject:neutral]) continue;
+            NSString *lower = neutral.lowercaseString;
+            BOOL embeddedPrefs = ([lower containsString:@"/preferences/"] ||
+                                  [lower hasPrefix:@"var/mobile/library/preferences/"]) &&
+                                 [lower hasSuffix:@".plist"];
+            [extraFiles addObject:@{
+                @"name": neutral.lastPathComponent ?: neutral,
+                @"path": [@"/" stringByAppendingString:neutral],
+                @"type": [self typeNameForPath:neutral],
+                @"detail": embeddedPrefs ? @"prefs nhúng kèm theo (không thuộc danh sách gốc của gói)"
+                                         : @"không thuộc danh sách gốc của gói",
+            }];
+            TPLog(@"Kiem tra %@: THUA file %@ tai /%@ (%@)",
+                  debPath.lastPathComponent, neutral.lastPathComponent, neutral,
+                  embeddedPrefs ? @"prefs nhung kem theo" : @"khong thuoc danh sach goc");
+        }
+        NSUInteger unexpectedExtra = 0;
+        for (NSDictionary *e in extraFiles) {
+            if (![e[@"detail"] hasPrefix:@"prefs nhúng"]) unexpectedExtra++;
+        }
+        [self addCheck:checklist title:@"Rà sâu thừa/thiếu/lệch từng file"
+                    ok:(missingCount == 0 && unexpectedExtra == 0 && mismatched.count == 0)
+                detail:[NSString stringWithFormat:
+                        @"Danh sách gốc %lu file · trong .deb %lu file · thiếu %lu · thừa %lu · lệch %lu",
+                        (unsigned long)expectedNeutral.count,
+                        (unsigned long)neutralPaths.count,
+                        (unsigned long)missingCount,
+                        (unsigned long)extraFiles.count,
+                        (unsigned long)mismatched.count]];
+        if (unexpectedExtra > 0) {
+            NSMutableArray<NSString *> *lines = [NSMutableArray array];
+            for (NSDictionary *e in extraFiles) {
+                if (![e[@"detail"] hasPrefix:@"prefs nhúng"]) [lines addObject:e[@"path"]];
+            }
+            deduct(5, [NSString stringWithFormat:@"%lu file thừa không thuộc danh sách gốc: %@",
+                       (unsigned long)unexpectedExtra, [lines componentsJoinedByString:@", "]]);
         }
     }
 
@@ -414,6 +499,8 @@
     }
     result.checklist = [checklist copy];
     result.missingFiles = [missing copy];
+    result.extraFiles = [extraFiles copy];
+    result.mismatchedFiles = [mismatched copy];
     result.warnings = [warnings copy];
     result.deductions = [deductions copy];
     TPLog(@"Kiem tra %@: %ld%% mau %@, thieu %lu, canh bao %lu, tru diem %lu khoan%@",

@@ -329,7 +329,21 @@
     }
     NSMutableSet<NSString *> *missing = [expected mutableCopy];
     [missing minusSet:foundPaths];
-    BOOL integrityOK = reader != nil && missing.count == 0;
+    NSMutableSet<NSString *> *extra = [foundPaths mutableCopy];
+    [extra minusSet:expected];
+    BOOL integrityOK = reader != nil && missing.count == 0 && extra.count == 0;
+    NSMutableArray<NSDictionary *> *extraFiles = [NSMutableArray array];
+    for (NSString *path in [extra.allObjects sortedArrayUsingSelector:@selector(compare:)]) {
+        NSString *full = [@"/" stringByAppendingString:path];
+        NSString *type = [path hasSuffix:@".dylib"] ? @"thư viện tweak (.dylib)"
+            : [path hasSuffix:@".plist"] ? @"file cấu hình (.plist)"
+            : @"file của tweak";
+        [extraFiles addObject:@{ @"name": path.lastPathComponent ?: path,
+                                 @"path": full, @"type": type,
+                                 @"detail": @"không thuộc danh sách gốc dpkg/prefs đã chọn" }];
+        TPLog(@"Backup %@: THUA file %@ (%@) tai %@ — khong thuoc danh sach goc",
+              package.packageID, path.lastPathComponent, type, full);
+    }
     // Liet ke tung file thieu: ten + duong dan day du + loai — khong bao gio chi bao so luong.
     NSMutableArray<NSDictionary *> *missingFiles = [NSMutableArray array];
     for (NSString *path in [missing.allObjects sortedArrayUsingSelector:@selector(compare:)]) {
@@ -379,9 +393,18 @@
         integrityNote = [NSString stringWithFormat:@"Không đọc lại được .deb: %@",
                          readError.localizedDescription ?: @"lỗi không rõ"];
     } else if (integrityOK) {
-        integrityNote = [NSString stringWithFormat:@"Đủ %lu/%lu file · %@%@",
+        integrityNote = [NSString stringWithFormat:@"Đủ %lu/%lu file · thiếu 0 · thừa 0 · %@%@",
                          (unsigned long)foundPaths.count, (unsigned long)expected.count,
                          prefsNote, candidatesNote];
+    } else if (missingFiles.count == 0 && extraFiles.count > 0) {
+        NSMutableArray<NSString *> *lines = [NSMutableArray array];
+        for (NSDictionary *e in extraFiles) {
+            [lines addObject:[NSString stringWithFormat:@"%@ (%@) tại %@", e[@"name"], e[@"type"], e[@"path"]]];
+        }
+        integrityNote = [NSString stringWithFormat:@"Thừa %lu file không thuộc danh sách gốc: %@ (danh sách gốc %lu file) · %@%@",
+                         (unsigned long)extraFiles.count,
+                         [lines componentsJoinedByString:@"; "],
+                         (unsigned long)expected.count, prefsNote, candidatesNote];
     } else {
         integrityNote = [NSString stringWithFormat:@"%@ (danh sách gốc %lu file) · %@%@",
                          missingDetail, (unsigned long)expected.count, prefsNote, candidatesNote];
@@ -434,6 +457,9 @@
         @"data": [dataBackups copy],
         @"files": [fileList copy],
         @"missingFiles": [missingFiles copy],
+        @"extraFiles": [extraFiles copy],
+        @"expectedFileCount": @(expected.count),
+        @"foundFileCount": @(foundPaths.count),
         @"depends": package.dependsRaw ?: @"",
         @"conflicts": package.conflictsRaw ?: @"",
         @"originSourceName": item.originSourceName ?: @"",

@@ -56,6 +56,9 @@
 - (void)selectNoneEntries;
 - (void)restoreSelectedEntries;
 - (void)deleteAllBackupsTapped;
+- (void)selectAllReposTapped;
+- (void)selectNoReposTapped;
+- (void)deleteRestoreEntry:(TPRestoreEntry *)entry;
 - (void)deleteSelectedEntriesTapped;
 - (NSArray<TPBackupItem *> *)itemsForSection:(NSInteger)section;
 @end
@@ -128,13 +131,27 @@
     [TPRepo setIncludeInBackupZip:self.repoIncludeSwitch.on];
 }
 
+- (void)selectAllReposTapped {
+    [TPRepo selectAllRepos];
+    [self reload];
+}
+
+- (void)selectNoReposTapped {
+    [TPRepo deselectAllRepos:self.repos];
+    [self reload];
+}
+
 - (void)exportReposTapped {
-    NSArray<NSDictionary<NSString *, NSString *> *> *repos = [TPRepo currentRepos];
-    self.repos = repos;
+    NSArray<NSDictionary<NSString *, NSString *> *> *allRepos = [TPRepo currentRepos];
+    self.repos = allRepos;
+    NSArray<NSDictionary<NSString *, NSString *> *> *repos =
+        [TPRepo selectedReposFrom:allRepos];
     if (repos.count == 0) {
         UIAlertController *alert = [UIAlertController
-            alertControllerWithTitle:@"Chưa đọc được repo nào"
-            message:@"Không thấy nguồn Sileo trên máy này. Kiểm tra helper root trong Cài đặt rồi thử lại."
+            alertControllerWithTitle:allRepos.count == 0 ? @"Chưa đọc được repo nào" : @"Chưa tick repo nào"
+            message:allRepos.count == 0
+                ? @"Không thấy nguồn Sileo trên máy này. Kiểm tra helper root trong Cài đặt rồi thử lại."
+                : @"Tick chọn repo muốn xuất, hoặc bấm Chọn tất cả."
             preferredStyle:UIAlertControllerStyleAlert];
         [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
         [self presentViewController:alert animated:YES completion:nil];
@@ -438,7 +455,7 @@
 - (void)buildHeaderAndFooter {
     CGFloat width = self.view.bounds.size.width;
     if ([self repoMode]) {
-        UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, 252)];
+        UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, 292)];
         self.modeControl.frame = CGRectMake(16, 8, width - 32, 34);
         self.modeControl.autoresizingMask = UIViewAutoresizingFlexibleWidth;
         [header addSubview:self.modeControl];
@@ -447,34 +464,51 @@
         summary.textAlignment = NSTextAlignmentCenter;
         summary.font = [UIFont systemFontOfSize:13];
         summary.textColor = [UIColor secondaryLabelColor];
+        NSUInteger selectedRepos = [TPRepo selectedReposFrom:self.repos].count;
         summary.text = [NSString stringWithFormat:
-            @"Toàn bộ repo đang có trong Sileo: %lu repo\nXuất ra một file, qua máy mới nhập một lượt.",
-            (unsigned long)self.repos.count];
+            @"Toàn bộ repo trong Sileo: %lu repo · đã tick %lu\nXuất/kèm zip chỉ lấy repo đã tick.",
+            (unsigned long)self.repos.count, (unsigned long)selectedRepos];
         [header addSubview:summary];
-        UILabel *formatLabel = [[UILabel alloc] initWithFrame:CGRectMake(16, 82, width - 32, 20)];
+        UIButton *selectAllRepos = [UIButton buttonWithType:UIButtonTypeSystem];
+        [selectAllRepos setTitle:@"☑ Chọn tất cả" forState:UIControlStateNormal];
+        selectAllRepos.titleLabel.font = [UIFont boldSystemFontOfSize:15];
+        selectAllRepos.frame = CGRectMake(16, 80, 150, 34);
+        selectAllRepos.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
+        [selectAllRepos addTarget:self action:@selector(selectAllReposTapped)
+                 forControlEvents:UIControlEventTouchUpInside];
+        [header addSubview:selectAllRepos];
+        UIButton *selectNoRepos = [UIButton buttonWithType:UIButtonTypeSystem];
+        [selectNoRepos setTitle:@"Bỏ chọn tất cả" forState:UIControlStateNormal];
+        selectNoRepos.titleLabel.font = [UIFont systemFontOfSize:15];
+        selectNoRepos.frame = CGRectMake(width - 166, 80, 150, 34);
+        selectNoRepos.contentHorizontalAlignment = UIControlContentHorizontalAlignmentRight;
+        [selectNoRepos addTarget:self action:@selector(selectNoReposTapped)
+                forControlEvents:UIControlEventTouchUpInside];
+        [header addSubview:selectNoRepos];
+        UILabel *formatLabel = [[UILabel alloc] initWithFrame:CGRectMake(16, 118, width - 32, 20)];
         formatLabel.text = @"Định dạng xuất";
         formatLabel.font = [UIFont boldSystemFontOfSize:14];
         [header addSubview:formatLabel];
-        self.repoFormatControl.frame = CGRectMake(16, 104, width - 32, 34);
+        self.repoFormatControl.frame = CGRectMake(16, 140, width - 32, 34);
         self.repoFormatControl.autoresizingMask = UIViewAutoresizingFlexibleWidth;
         [header addSubview:self.repoFormatControl];
-        UILabel *includeLabel = [[UILabel alloc] initWithFrame:CGRectMake(16, 146, width - 90, 34)];
+        UILabel *includeLabel = [[UILabel alloc] initWithFrame:CGRectMake(16, 182, width - 90, 34)];
         includeLabel.text = @"Kèm repo vào zip backup tweak";
         includeLabel.font = [UIFont systemFontOfSize:14];
         includeLabel.numberOfLines = 2;
         [header addSubview:includeLabel];
         self.repoIncludeSwitch.on = [TPRepo includeInBackupZip];
-        self.repoIncludeSwitch.frame = CGRectMake(width - 67, 148, 51, 31);
+        self.repoIncludeSwitch.frame = CGRectMake(width - 67, 184, 51, 31);
         [header addSubview:self.repoIncludeSwitch];
         UIButton *exportButton = [UIButton buttonWithType:UIButtonTypeSystem];
-        [exportButton setTitle:[NSString stringWithFormat:@"Xuất %lu repo",
-                                (unsigned long)self.repos.count]
+        [exportButton setTitle:[NSString stringWithFormat:@"Xuất %lu repo đã tick",
+                                (unsigned long)selectedRepos]
                       forState:UIControlStateNormal];
         exportButton.titleLabel.font = [UIFont boldSystemFontOfSize:16];
         exportButton.backgroundColor = [UIColor colorWithRed:0.04 green:0.62 blue:0.35 alpha:1.0];
         [exportButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
         exportButton.layer.cornerRadius = 14;
-        exportButton.frame = CGRectMake(16, 188, width - 32, 44);
+        exportButton.frame = CGRectMake(16, 228, width - 32, 44);
         exportButton.autoresizingMask = UIViewAutoresizingFlexibleWidth;
         [exportButton addTarget:self action:@selector(exportReposTapped)
                forControlEvents:UIControlEventTouchUpInside];
@@ -537,7 +571,7 @@
     }
     self.tableView.tableHeaderView = header;
     if (restore) {
-        UIView *footer = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, 148)];
+        UIView *footer = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, 186)];
         UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
         NSUInteger selected = self.selectedEntryKeys.count;
         [button setTitle:selected > 0
@@ -564,7 +598,16 @@
         [deleteSelected addTarget:self action:@selector(deleteSelectedEntriesTapped)
                  forControlEvents:UIControlEventTouchUpInside];
         [footer addSubview:deleteSelected];
-        UILabel *note = [[UILabel alloc] initWithFrame:CGRectMake(16, 106, width - 32, 20)];
+        UIButton *deleteAll = [UIButton buttonWithType:UIButtonTypeSystem];
+        [deleteAll setTitle:@"Xoá tất cả backup" forState:UIControlStateNormal];
+        deleteAll.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+        [deleteAll setTitleColor:[UIColor systemRedColor] forState:UIControlStateNormal];
+        deleteAll.frame = CGRectMake(16, 104, width - 32, 36);
+        deleteAll.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+        [deleteAll addTarget:self action:@selector(deleteAllBackupsTapped)
+            forControlEvents:UIControlEventTouchUpInside];
+        [footer addSubview:deleteAll];
+        UILabel *note = [[UILabel alloc] initWithFrame:CGRectMake(16, 144, width - 32, 20)];
         note.text = [NSString stringWithFormat:@"Máy đích: %@ · file lệch dạng tự convert từng file · file gốc không bị sửa",
                      [TPSchemeUtil nameForScheme:[TPSchemeUtil deviceScheme]]];
         note.font = [UIFont systemFontOfSize:12];
@@ -674,6 +717,36 @@
     [self presentViewController:confirm animated:YES completion:nil];
 }
 
+- (void)deleteRestoreEntry:(TPRestoreEntry *)entry {
+    if (!entry || entry.path.length == 0) return;
+    NSString *message = [NSString stringWithFormat:
+        @"Xoá mục backup %@ (%@, %lu tweak)?\n\nChỉ xoá file backup trong kho, "
+        @"không gỡ tweak khỏi máy. Xoá xong không khôi phục được.",
+        entry.name ?: entry.path.lastPathComponent, entry.typeLabel ?: @"",
+        (unsigned long)entry.tweakCount];
+    UIAlertController *confirm = [UIAlertController
+        alertControllerWithTitle:@"Xoá mục backup" message:message
+        preferredStyle:UIAlertControllerStyleAlert];
+    [confirm addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
+    __weak typeof(self) weakSelf = self;
+    [confirm addAction:[UIAlertAction actionWithTitle:@"Xoá"
+        style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+        NSString *errorMessage = nil;
+        NSInteger deleted = [TPBackupManager deleteBackupPaths:@[entry.path] error:&errorMessage];
+        [weakSelf.selectedEntryKeys removeObject:entry.key];
+        [weakSelf reload];
+        if (deleted < 0) {
+            UIAlertController *alert = [UIAlertController
+                alertControllerWithTitle:@"Xoá chưa xong"
+                message:errorMessage ?: @"Lỗi không rõ"
+                preferredStyle:UIAlertControllerStyleAlert];
+            [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+            [weakSelf presentViewController:alert animated:YES completion:nil];
+        }
+    }]];
+    [self presentViewController:confirm animated:YES completion:nil];
+}
+
 - (void)selectAllEntries {
     for (TPRestoreEntry *entry in self.restoreEntries) [self.selectedEntryKeys addObject:entry.key];
     [self buildHeaderAndFooter];
@@ -738,7 +811,9 @@
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
     if ([self repoMode]) {
-        return [NSString stringWithFormat:@"Repo Sileo • %lu", (unsigned long)[self visibleRepos].count];
+        return [NSString stringWithFormat:@"Repo Sileo • %lu · đã tick %lu",
+                (unsigned long)[self visibleRepos].count,
+                (unsigned long)[TPRepo selectedReposFrom:self.repos].count];
     }
     if ([self restoreMode]) {
         return [NSString stringWithFormat:@"Kho restore • %lu mục", (unsigned long)self.restoreEntries.count];
@@ -787,10 +862,27 @@
             cell.textLabel.text = nil; cell.detailTextLabel.text = nil; cell.accessoryView = nil;
             return cell;
         }
-        NSDictionary *repo = repos[(NSUInteger)indexPath.row];
+        NSDictionary<NSString *, NSString *> *repo = repos[(NSUInteger)indexPath.row];
+        BOOL selected = [TPRepo isRepoSelected:repo];
+        UIButton *tick = [UIButton buttonWithType:UIButtonTypeCustom];
+        tick.tag = 777;
+        tick.frame = CGRectMake(14, 14, 30, 30);
+        tick.layer.cornerRadius = 9;
+        tick.layer.borderWidth = 2;
+        UIColor *green = [UIColor colorWithRed:0.04 green:0.62 blue:0.35 alpha:1.0];
+        tick.backgroundColor = selected ? green : [UIColor clearColor];
+        tick.layer.borderColor = (selected ? green : [UIColor systemGray2Color]).CGColor;
+        [tick setTitle:selected ? @"✓" : @"" forState:UIControlStateNormal];
+        [tick setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+        tick.titleLabel.font = [UIFont boldSystemFontOfSize:19];
+        tick.userInteractionEnabled = NO;
+        [cell.contentView addSubview:tick];
+        cell.indentationLevel = 3;
+        cell.indentationWidth = 16;
         cell.textLabel.text = repo[@"name"];
         cell.detailTextLabel.text = repo[@"url"];
         cell.accessoryView = nil;
+        cell.alpha = selected ? 1.0 : 0.55;
         return cell;
     }
     if ([self restoreMode]) {
@@ -892,11 +984,19 @@
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     if ([self repoMode]) {
-        NSUInteger count = [self visibleRepos].count;
+        NSArray<NSDictionary<NSString *, NSString *> *> *repos = [self visibleRepos];
+        NSUInteger count = repos.count;
         if (count > 5 && indexPath.row == (self.repoExpanded ? (NSInteger)count : 5)) {
             self.repoExpanded = !self.repoExpanded;
             [tableView reloadData];
+            return;
         }
+        if (indexPath.row < 0 || indexPath.row >= (NSInteger)count) return;
+        NSDictionary<NSString *, NSString *> *repo = repos[(NSUInteger)indexPath.row];
+        [TPRepo setRepo:repo selected:![TPRepo isRepoSelected:repo]];
+        [self buildHeaderAndFooter];
+        [tableView reloadRowsAtIndexPaths:@[indexPath]
+                         withRowAnimation:UITableViewRowAnimationNone];
         return;
     }
     if ([self restoreMode]) {
@@ -940,7 +1040,21 @@
 
 - (UISwipeActionsConfiguration *)tableView:(UITableView *)tableView
     trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath {
-    if ([self restoreMode] || [self repoMode]) return nil;
+    if ([self repoMode]) return nil;
+    if ([self restoreMode]) {
+        NSUInteger count = self.restoreEntries.count;
+        if (count > 5 && indexPath.row == (self.restoreExpanded ? (NSInteger)count : 5)) return nil;
+        if (indexPath.row < 0 || indexPath.row >= (NSInteger)count) return nil;
+        TPRestoreEntry *entry = self.restoreEntries[(NSUInteger)indexPath.row];
+        UIContextualAction *deleteEntry = [UIContextualAction
+            contextualActionWithStyle:UIContextualActionStyleDestructive
+            title:@"Xoá" handler:^(UIContextualAction *action, UIView *sourceView,
+                                   void (^completion)(BOOL)) {
+            [self deleteRestoreEntry:entry];
+            completion(YES);
+        }];
+        return [UISwipeActionsConfiguration configurationWithActions:@[deleteEntry]];
+    }
     NSArray<TPBackupItem *> *sectionItems = [self itemsForSection:indexPath.section];
     if (indexPath.row < 0 || indexPath.row >= (NSInteger)sectionItems.count) return nil;
     TPBackupItem *item = sectionItems[(NSUInteger)indexPath.row];

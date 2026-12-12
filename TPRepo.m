@@ -20,6 +20,53 @@
     return [defaults boolForKey:@"TPIncludeRepoInBackup"];
 }
 
++ (NSMutableSet<NSString *> *)excludedRepoURLs {
+    NSArray<NSString *> *saved =
+        [[NSUserDefaults standardUserDefaults] arrayForKey:@"TPExcludedRepoURLs"];
+    return [NSMutableSet setWithArray:saved ?: @[]];
+}
+
++ (void)saveExcludedRepoURLs:(NSSet<NSString *> *)excluded {
+    [[NSUserDefaults standardUserDefaults] setObject:[excluded allObjects]
+                                              forKey:@"TPExcludedRepoURLs"];
+}
+
++ (BOOL)isRepoSelected:(NSDictionary<NSString *, NSString *> *)repo {
+    return ![[self excludedRepoURLs] containsObject:[self normalizedURL:repo[@"url"]]];
+}
+
++ (void)setRepo:(NSDictionary<NSString *, NSString *> *)repo selected:(BOOL)selected {
+    NSMutableSet<NSString *> *excluded = [self excludedRepoURLs];
+    NSString *key = [self normalizedURL:repo[@"url"]];
+    if (selected) [excluded removeObject:key]; else [excluded addObject:key];
+    [self saveExcludedRepoURLs:excluded];
+}
+
++ (void)selectAllRepos {
+    [self saveExcludedRepoURLs:[NSSet set]];
+    TPLog(@"Repo: chon tat ca");
+}
+
++ (void)deselectAllRepos:(NSArray<NSDictionary<NSString *, NSString *> *> *)repos {
+    NSMutableSet<NSString *> *excluded = [NSMutableSet set];
+    for (NSDictionary *repo in repos) [excluded addObject:[self normalizedURL:repo[@"url"]]];
+    [self saveExcludedRepoURLs:excluded];
+    TPLog(@"Repo: bo chon tat ca (%lu repo)", (unsigned long)repos.count);
+}
+
++ (NSArray<NSDictionary<NSString *, NSString *> *> *)selectedReposFrom:
+    (NSArray<NSDictionary<NSString *, NSString *> *> *)repos {
+    NSMutableArray *selected = [NSMutableArray array];
+    for (NSDictionary *repo in repos ?: @[]) {
+        if ([self isRepoSelected:repo]) [selected addObject:repo];
+    }
+    return [selected copy];
+}
+
++ (NSArray<NSDictionary<NSString *, NSString *> *> *)selectedCurrentRepos {
+    return [self selectedReposFrom:[self currentRepos]];
+}
+
 + (void)setIncludeInBackupZip:(BOOL)include {
     [[NSUserDefaults standardUserDefaults] setBool:include forKey:@"TPIncludeRepoInBackup"];
     TPLog(@"Kem file repo vao zip backup: %@", include ? @"BAT" : @"TAT");
@@ -246,9 +293,9 @@
 
 + (void)writeRepoFilesIntoDirectory:(NSString *)directory {
     if (![self includeInBackupZip]) return;
-    NSArray<NSDictionary<NSString *, NSString *> *> *repos = [self currentRepos];
+    NSArray<NSDictionary<NSString *, NSString *> *> *repos = [self selectedCurrentRepos];
     if (repos.count == 0) {
-        TPLog(@"Khong doc duoc repo nao de kem vao zip backup");
+        TPLog(@"Khong co repo nao duoc tick de kem vao zip backup");
         return;
     }
     [[self exportTextForRepos:repos]

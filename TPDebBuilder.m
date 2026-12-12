@@ -49,6 +49,8 @@ static NSData *TPGzipData(NSData *data) {
 @interface TPTarWriter : NSObject
 @property (nonatomic, strong) NSMutableData *data;
 - (void)addEntryWithName:(NSString *)name mode:(unsigned int)mode type:(char)type linkName:(NSString *)linkName fileData:(NSData *)fileData mtime:(long long)mtime;
+@property (nonatomic, assign) unsigned int nextUid;
+@property (nonatomic, assign) unsigned int nextGid;
 - (NSData *)finishedData;
 @end
 
@@ -118,8 +120,8 @@ static NSData *TPGzipData(NSData *data) {
     NSData *entryNameData = [entryName dataUsingEncoding:NSUTF8StringEncoding];
     memcpy(header + 0, entryNameData.bytes, MIN(entryNameData.length, (NSUInteger)100));
     [self appendOctal:mode toBuffer:header + 100 width:8];
-    [self appendOctal:0 toBuffer:header + 108 width:8];
-    [self appendOctal:0 toBuffer:header + 116 width:8];
+    [self appendOctal:self.nextUid toBuffer:header + 108 width:8];
+    [self appendOctal:self.nextGid toBuffer:header + 116 width:8];
     [self appendOctal:hasData ? (unsigned long long)fileData.length : 0 toBuffer:header + 124 width:12];
     [self appendOctal:(unsigned long long)mtime toBuffer:header + 136 width:12];
     memset(header + 148, ' ', 8);
@@ -132,8 +134,12 @@ static NSData *TPGzipData(NSData *data) {
     header[262] = '\0';
     header[263] = '0';
     header[264] = '0';
-    memcpy(header + 265, "root", 4);
-    memcpy(header + 297, "wheel", 5);
+    const char *uname = self.nextUid == 501 ? "mobile" : "root";
+    const char *gname = self.nextGid == 501 ? "mobile" : "wheel";
+    memcpy(header + 265, uname, strlen(uname));
+    memcpy(header + 297, gname, strlen(gname));
+    self.nextUid = 0;
+    self.nextGid = 0;
     [self appendOctal:0 toBuffer:header + 329 width:8];
     [self appendOctal:0 toBuffer:header + 337 width:8];
     if (prefix.length > 0) {
@@ -254,6 +260,13 @@ static void TPArAppendMember(NSMutableData *archive, NSString *name, NSData *con
         if (mode == 0) mode = (type == '5') ? 0755 : 0644;
         NSString *name = path;
         if (type == '5' && ![name hasSuffix:@"/"]) name = [name stringByAppendingString:@"/"];
+        dataTar.nextUid = [entry[@"uid"] unsignedIntValue];
+        dataTar.nextGid = [entry[@"gid"] unsignedIntValue];
+        if (dataTar.nextUid == 0 && ([path hasPrefix:@"var/mobile/"] ||
+                                     [path isEqualToString:@"var/mobile"])) {
+            dataTar.nextUid = 501;
+            dataTar.nextGid = 501;
+        }
         [dataTar addEntryWithName:name mode:mode type:type
                          linkName:entry[@"link"] fileData:entry[@"data"] mtime:now];
     }
@@ -331,6 +344,8 @@ static void TPArAppendMember(NSMutableData *archive, NSString *name, NSData *con
             NSString *dirName = [debPath hasSuffix:@"/"] ? debPath : [debPath stringByAppendingString:@"/"];
             if ([seen containsObject:dirName]) continue;
             [seen addObject:dirName];
+            dataTar.nextUid = (unsigned int)st.st_uid;
+            dataTar.nextGid = (unsigned int)st.st_gid;
             [dataTar addEntryWithName:dirName mode:mode type:'5' linkName:nil fileData:nil mtime:(long long)st.st_mtime];
         } else if (S_ISLNK(st.st_mode)) {
             char linkBuffer[1024];
@@ -351,11 +366,15 @@ static void TPArAppendMember(NSMutableData *archive, NSString *name, NSData *con
             // Dich dai >100: TPTarWriter tu ghi muc GNU 'K' longlink, khong bo qua nua.
             if ([seen containsObject:debPath]) continue;
             [seen addObject:debPath];
+            dataTar.nextUid = (unsigned int)st.st_uid;
+            dataTar.nextGid = (unsigned int)st.st_gid;
             [dataTar addEntryWithName:debPath mode:mode type:'2' linkName:target fileData:nil mtime:(long long)st.st_mtime];
             packed++;
         } else if (S_ISREG(st.st_mode)) {
             if ([seen containsObject:debPath]) continue;
             [seen addObject:debPath];
+            unsigned int fileUid = (unsigned int)st.st_uid;
+            unsigned int fileGid = (unsigned int)st.st_gid;
             NSData *content = [NSData dataWithContentsOfFile:real];
             if (!content) {
                 skipped++;
@@ -380,6 +399,8 @@ static void TPArAppendMember(NSMutableData *archive, NSString *name, NSData *con
                                            warnings:patchWarnings];
                 if (patchWarnings.count > 0) [TPConvert notePatchWarnings:patchWarnings];
             }
+            dataTar.nextUid = fileUid;
+            dataTar.nextGid = fileGid;
             [dataTar addEntryWithName:debPath mode:mode type:'0' linkName:nil fileData:content mtime:(long long)st.st_mtime];
             packed++;
         } else {
@@ -392,6 +413,11 @@ static void TPArAppendMember(NSMutableData *archive, NSString *name, NSData *con
         if (path.length == 0 || !content || [seen containsObject:path]) continue;
         [seen addObject:path];
         unsigned int mode = [extra[@"mode"] unsignedIntValue];
+        // Prefs nhung duoi var/mobile thuoc mobile (501), khong phai root.
+        if ([path hasPrefix:@"var/mobile/"]) {
+            dataTar.nextUid = 501;
+            dataTar.nextGid = 501;
+        }
         [dataTar addEntryWithName:path mode:(mode > 0 ? mode : 0644) type:'0'
                          linkName:nil fileData:content
                             mtime:(long long)[[NSDate date] timeIntervalSince1970]];

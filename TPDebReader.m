@@ -128,6 +128,8 @@ static TPTarListing *TPParseTar(NSData *tarData) {
             entry.type = type;
             entry.size = size;
             entry.mode = mode;
+        entry.uid = (unsigned int)TPOctalValue(header + 108, 8);
+        entry.gid = (unsigned int)TPOctalValue(header + 116, 8);
             entry.linkTarget = linkName;
             if (entry.path.length > 0) {
                 [listing.entries addObject:entry];

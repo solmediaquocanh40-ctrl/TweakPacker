@@ -534,7 +534,20 @@ static int TPCmdResign(NSArray<NSString *> *args) {
         fprintf(stderr, "Khong thay ldid tren may (cai goi ldid tu Sileo)\n");
         return 3;
     }
-    int code = TPRunProgram(ldid, @[@"-Hsha256", @"-S", path]);
+    // Giu entitlements goc: trich ra file tam roi ky lai kem entitlements do
+    // (ky thuat cua rootless-patcher cua Nightwind, MIT).
+    NSString *entPath = [path stringByAppendingString:@".tp-entitlements"];
+    NSString *entCmd = [NSString stringWithFormat:@"'%@' -e '%@' > '%@' 2>/dev/null",
+                        ldid, path, entPath];
+    NSString *shell = TPFindTool(@"sh") ?: @"/bin/sh";
+    TPRunProgram(shell, @[@"-c", entCmd]);
+    struct stat entSt;
+    BOOL hasEnt = lstat([entPath fileSystemRepresentation], &entSt) == 0 && entSt.st_size > 0;
+    int code = hasEnt
+        ? TPRunProgram(ldid, @[@"-Hsha256",
+                               [@"-S" stringByAppendingString:entPath], path])
+        : TPRunProgram(ldid, @[@"-Hsha256", @"-S", path]);
+    unlink([entPath fileSystemRepresentation]);
     TPHelperLog(@"resign %@ -> %d", path.lastPathComponent, code);
     if (code != 0) fprintf(stderr, "ldid ky lai that bai, ma %d\n", code);
     return code;

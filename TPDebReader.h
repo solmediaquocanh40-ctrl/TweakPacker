@@ -7,6 +7,8 @@
 @property (nonatomic, assign) char type;           // '0' file, '5' thư mục, '2' symlink
 @property (nonatomic, assign) unsigned long long size;
 @property (nonatomic, assign) unsigned int mode;
+@property (nonatomic, assign) unsigned int uid;
+@property (nonatomic, assign) unsigned int gid;
 @property (nonatomic, copy) NSString *linkTarget;  // chỉ có với symlink
 
 @property (nonatomic, readonly) BOOL isFile;

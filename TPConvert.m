@@ -149,6 +149,23 @@
             @"Depends khai mobilesubstrate — đã đổi sang ellekit cho %@, kiểm tra tweak có chạy với ElleKit không.",
             [TPSchemeUtil nameForScheme:scheme]]];
     }
+    // RootHide Patcher tu choi convert goi loi/he thong — o day canh bao do ro.
+    NSArray<NSString *> *corePackages = @[
+        @"ellekit", @"org.coolstar.sileo", @"xyz.willy.zebra",
+        @"com.tigisoftware.filza", @"com.opa334.choicy",
+        @"emt.paisseon.xinamine", @"preferenceloader", @"ws.hbang.common",
+        @"com.roothide.patcher", @"dpkg", @"apt", @"firmware",
+    ];
+    NSString *packageID = [[reader controlField:@"Package"] lowercaseString] ?: @"";
+    for (NSString *core in corePackages) {
+        if ([packageID isEqualToString:core] ||
+            [packageID hasSuffix:[@"." stringByAppendingString:core]]) {
+            [warnings addObject:[NSString stringWithFormat:
+                @"%@ là gói lõi/hệ thống (%@) — RootHide Patcher cũng từ chối convert loại này, nên dùng bản gốc đúng dạng máy thay vì bản convert.",
+                packageID, core]];
+            break;
+        }
+    }
     if ([depends containsString:@"libhooker"]) {
         [warnings addObject:@"Depends khai libhooker (dạng máy cũ) — máy đích có thể không có gói này."];
     }
@@ -196,6 +213,15 @@
         if ([line hasPrefix:@"Architecture:"]) {
             [lines addObject:[@"Architecture: " stringByAppendingString:[TPSchemeUtil architectureForScheme:scheme]]];
             sawArch = YES;
+        } else if ([line hasPrefix:@"Icon:"]) {
+            NSString *icon = [[line substringFromIndex:5]
+                stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+            if (scheme != TPSchemeRootless && [icon hasPrefix:@"/var/jb/"]) {
+                icon = [@"/" stringByAppendingString:[icon substringFromIndex:8]];
+            } else if (scheme == TPSchemeRootless && [icon hasPrefix:@"/Library/"]) {
+                icon = [@"/var/jb" stringByAppendingString:icon];
+            }
+            [lines addObject:[@"Icon: " stringByAppendingString:icon]];
         } else if ([line hasPrefix:@"Installed-Size:"]) {
             continue; // dung luong cu sai sau convert, bo di
         } else if ([line hasPrefix:@"Depends:"] || [line hasPrefix:@"Pre-Depends:"]) {
@@ -249,6 +275,8 @@
         item[@"path"] = dest;
         item[@"type"] = [NSString stringWithFormat:@"%c", entry.type];
         item[@"mode"] = @(entry.mode);
+        item[@"uid"] = @(entry.uid);
+        item[@"gid"] = @(entry.gid);
         if (entry.isFile) {
             NSData *data = [reader dataForEntry:entry];
             if (!data) {
@@ -332,6 +360,11 @@ static NSMutableArray<NSString *> *TPPatchWarnings = nil;
 + (NSString *)mappedLibraryPath:(NSString *)path
                      fromScheme:(TPScheme)from
                        toScheme:(TPScheme)to {
+    // Derootifier (haxi0): CydiaSubstrate cu -> libsubstrate qua @rpath.
+    if (from == TPSchemeRootful && to != TPSchemeRootful &&
+        [path isEqualToString:@"/Library/Frameworks/CydiaSubstrate.framework/CydiaSubstrate"]) {
+        return @"@rpath/libsubstrate.dylib";
+    }
     if (to == TPSchemeRoothide && from == TPSchemeRootless &&
         [path hasPrefix:@"/var/jb/"]) {
         return [@"@loader_path/.jbroot/" stringByAppendingString:

@@ -7,6 +7,8 @@
 #import "TPScheme.h"
 #import "TPDpkg.h"
 #import "TPLog.h"
+#import "TPRepo.h"
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 @interface TPRestoreEntry : NSObject
 @property (nonatomic, copy) NSString *key;
@@ -23,7 +25,7 @@
 @implementation TPRestoreEntry
 @end
 
-@interface TPBackupListViewController () <UISearchResultsUpdating>
+@interface TPBackupListViewController () <UISearchResultsUpdating, UIDocumentPickerDelegate>
 @property (nonatomic, copy) NSArray<NSArray<TPBackupItem *> *> *sections;
 @property (nonatomic, copy) NSArray<TPBackupItem *> *allItems;
 @property (nonatomic, strong) UISegmentedControl *modeControl;
@@ -35,9 +37,17 @@
 @property (nonatomic, copy) NSArray<TPRestoreEntry *> *allRestoreEntries;
 @property (nonatomic, strong) NSMutableSet<NSString *> *selectedEntryKeys;
 @property (nonatomic, assign) BOOL restoreExpanded;
+@property (nonatomic, copy) NSArray<NSDictionary<NSString *, NSString *> *> *repos;
+@property (nonatomic, assign) BOOL repoExpanded;
+@property (nonatomic, strong) UISegmentedControl *repoFormatControl;
+@property (nonatomic, strong) UISwitch *repoIncludeSwitch;
 - (void)reload;
 - (void)openBackupFolder;
 - (BOOL)restoreMode;
+- (BOOL)repoMode;
+- (NSArray<NSDictionary<NSString *, NSString *> *> *)visibleRepos;
+- (void)exportReposTapped;
+- (void)importReposTapped;
 - (TPScheme)currentFilter;
 - (NSArray<TPRestoreEntry *> *)buildRestoreEntriesFromItems:(NSArray<TPBackupItem *> *)items;
 - (void)updateFilterTitlesWithAll:(NSArray<TPBackupItem *> *)all;
@@ -56,7 +66,7 @@
         self.title = @"Kho backup";
         self.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"Kho backup"
             image:[UIImage systemImageNamed:@"archivebox"] tag:1];
-        _sections = @[]; _allItems = @[]; _restoreEntries = @[]; _allRestoreEntries = @[];
+        _sections = @[]; _allItems = @[]; _restoreEntries = @[]; _allRestoreEntries = @[]; _repos = @[];
         _selectedEntryKeys = [NSMutableSet set];
         _expandedSections = [NSMutableSet set];
         _searchText = @"";
@@ -65,6 +75,20 @@
 }
 
 - (BOOL)restoreMode { return self.modeControl.selectedSegmentIndex == 1; }
+- (BOOL)repoMode { return self.modeControl.selectedSegmentIndex == 2; }
+- (NSArray<NSDictionary<NSString *, NSString *> *> *)visibleRepos {
+    NSString *query = [self.searchText.lowercaseString
+        stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+    if (query.length == 0) return self.repos ?: @[];
+    NSMutableArray<NSDictionary<NSString *, NSString *> *> *visible = [NSMutableArray array];
+    for (NSDictionary *repo in self.repos ?: @[]) {
+        if ([repo[@"name"].lowercaseString containsString:query] ||
+            [repo[@"url"].lowercaseString containsString:query]) {
+            [visible addObject:repo];
+        }
+    }
+    return [visible copy];
+}
 
 - (void)viewDidLoad {
     [super viewDidLoad];
@@ -73,7 +97,7 @@
     UIBarButtonItem *importItem = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"square.and.arrow.down"]
         style:UIBarButtonItemStylePlain target:self action:@selector(openImport)];
     self.navigationItem.rightBarButtonItems = @[folder, importItem];
-    self.modeControl = [[UISegmentedControl alloc] initWithItems:@[@"Kho backup", @"Kho restore"]];
+    self.modeControl = [[UISegmentedControl alloc] initWithItems:@[@"Kho backup", @"Kho restore", @"Repo"]];
     self.modeControl.selectedSegmentIndex = 0;
     [self.modeControl addTarget:self action:@selector(reload) forControlEvents:UIControlEventValueChanged];
     self.filterControl = [[UISegmentedControl alloc] initWithItems:@[@"Tất cả", @"Rootless", @"Roothide", @"Rootful"]];
@@ -88,7 +112,98 @@
     self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc]
         initWithImage:[UIImage systemImageNamed:@"arrow.up.arrow.down"]
                 style:UIBarButtonItemStylePlain target:self action:@selector(sortTapped)];
+    self.repoFormatControl = [[UISegmentedControl alloc]
+        initWithItems:@[@"Danh sách .txt", @"File nén .zip"]];
+    self.repoFormatControl.selectedSegmentIndex = 0;
+    self.repoIncludeSwitch = [[UISwitch alloc] init];
+    self.repoIncludeSwitch.on = [TPRepo includeInBackupZip];
+    [self.repoIncludeSwitch addTarget:self action:@selector(repoIncludeToggled)
+                     forControlEvents:UIControlEventValueChanged];
     [self reload];
+}
+
+- (void)repoIncludeToggled {
+    [TPRepo setIncludeInBackupZip:self.repoIncludeSwitch.on];
+}
+
+- (void)exportReposTapped {
+    NSArray<NSDictionary<NSString *, NSString *> *> *repos = [TPRepo currentRepos];
+    self.repos = repos;
+    if (repos.count == 0) {
+        UIAlertController *alert = [UIAlertController
+            alertControllerWithTitle:@"Chưa đọc được repo nào"
+            message:@"Không thấy nguồn Sileo trên máy này. Kiểm tra helper root trong Cài đặt rồi thử lại."
+            preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+        [self presentViewController:alert animated:YES completion:nil];
+        return;
+    }
+    BOOL zip = self.repoFormatControl.selectedSegmentIndex == 1;
+    NSDateFormatter *formatter = [[NSDateFormatter alloc] init];
+    formatter.dateFormat = @"yyyyMMdd-HHmmss";
+    formatter.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    NSString *name = [NSString stringWithFormat:@"Repo-Sileo-%@.%@",
+                      [formatter stringFromDate:[NSDate date]], zip ? @"zip" : @"txt"];
+    NSString *path = [[TPBackupManager backupRoot] stringByAppendingPathComponent:name];
+    NSString *errorMessage = nil;
+    if (![TPRepo exportRepos:repos toPath:path error:&errorMessage]) {
+        UIAlertController *alert = [UIAlertController
+            alertControllerWithTitle:@"Xuất repo thất bại"
+            message:errorMessage ?: @"Lỗi không rõ"
+            preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+        [self presentViewController:alert animated:YES completion:nil];
+        return;
+    }
+    [TPBackupManager recordHistoryAction:@"Xuất repo Sileo" packageID:@"" ok:YES
+                                  detail:[NSString stringWithFormat:@"%lu repo -> %@",
+                                          (unsigned long)repos.count, name]];
+    UIActivityViewController *share = [[UIActivityViewController alloc]
+        initWithActivityItems:@[[NSURL fileURLWithPath:path]] applicationActivities:nil];
+    share.popoverPresentationController.sourceView = self.view;
+    share.popoverPresentationController.sourceRect =
+        CGRectMake(self.view.bounds.size.width / 2.0, self.view.bounds.size.height / 2.0, 1, 1);
+    TPPresentDelayed(self, share);
+    [self reload];
+}
+
+- (void)importReposTapped {
+    UTType *textType = [UTType typeWithIdentifier:@"public.plain-text"];
+    UTType *zipType = [UTType typeWithIdentifier:@"public.zip-archive"];
+    UTType *jsonType = [UTType typeWithIdentifier:@"public.json"];
+    NSMutableArray<UTType *> *types = [NSMutableArray array];
+    if (textType) [types addObject:textType];
+    if (zipType) [types addObject:zipType];
+    if (jsonType) [types addObject:jsonType];
+    UIDocumentPickerViewController *picker =
+        [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types];
+    picker.delegate = self;
+    picker.allowsMultipleSelection = NO;
+    [self presentViewController:picker animated:YES completion:nil];
+}
+
+- (void)documentPicker:(UIDocumentPickerViewController *)controller
+    didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    NSURL *url = urls.firstObject;
+    if (!url) return;
+    [url startAccessingSecurityScopedResource];
+    // Chep vao thu muc tam truoc khi doc (file ngoai sandbox).
+    NSString *tmp = [NSTemporaryDirectory() stringByAppendingPathComponent:url.lastPathComponent];
+    [[NSFileManager defaultManager] removeItemAtPath:tmp error:nil];
+    [[NSFileManager defaultManager] copyItemAtPath:url.path toPath:tmp error:nil];
+    [url stopAccessingSecurityScopedResource];
+    NSArray<NSDictionary<NSString *, NSString *> *> *repos = [TPRepo reposFromFileAtPath:tmp];
+    if (repos.count == 0) {
+        UIAlertController *alert = [UIAlertController
+            alertControllerWithTitle:@"Không đọc được repo trong file"
+            message:@"File cần là danh sách .txt (mỗi dòng một repo), .zip hoặc .json do TweakPacker xuất."
+            preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+        [self presentViewController:alert animated:YES completion:nil];
+        return;
+    }
+    TPRepoImportViewController *vc = [[TPRepoImportViewController alloc] initWithRepos:repos];
+    [self.navigationController pushViewController:vc animated:YES];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -212,6 +327,18 @@
 }
 
 - (void)reload {
+    if ([self repoMode]) {
+        self.repos = [TPRepo currentRepos];
+        [self buildHeaderAndFooter];
+        if ([self visibleRepos].count == 0) {
+            [TPTheme setEmptyMessage:@"Chưa đọc được repo nào trong Sileo.\nKiểm tra helper root trong Cài đặt, hoặc nhập repo từ file .txt/.zip ở phía trên."
+                        forTableView:self.tableView];
+        } else {
+            [TPTheme setEmptyMessage:nil forTableView:self.tableView];
+        }
+        [self.tableView reloadData];
+        return;
+    }
     NSArray<TPBackupItem *> *all = [TPBackupManager allItems] ?: @[];
     TPScheme filter = [self currentFilter];
     NSString *query = [self.searchText.lowercaseString
@@ -308,6 +435,62 @@
 
 - (void)buildHeaderAndFooter {
     CGFloat width = self.view.bounds.size.width;
+    if ([self repoMode]) {
+        UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, 252)];
+        self.modeControl.frame = CGRectMake(16, 8, width - 32, 34);
+        self.modeControl.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+        [header addSubview:self.modeControl];
+        UILabel *summary = [[UILabel alloc] initWithFrame:CGRectMake(16, 46, width - 32, 32)];
+        summary.numberOfLines = 2;
+        summary.textAlignment = NSTextAlignmentCenter;
+        summary.font = [UIFont systemFontOfSize:13];
+        summary.textColor = [UIColor secondaryLabelColor];
+        summary.text = [NSString stringWithFormat:
+            @"Toàn bộ repo đang có trong Sileo: %lu repo\nXuất ra một file, qua máy mới nhập một lượt.",
+            (unsigned long)self.repos.count];
+        [header addSubview:summary];
+        UILabel *formatLabel = [[UILabel alloc] initWithFrame:CGRectMake(16, 82, width - 32, 20)];
+        formatLabel.text = @"Định dạng xuất";
+        formatLabel.font = [UIFont boldSystemFontOfSize:14];
+        [header addSubview:formatLabel];
+        self.repoFormatControl.frame = CGRectMake(16, 104, width - 32, 34);
+        self.repoFormatControl.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+        [header addSubview:self.repoFormatControl];
+        UILabel *includeLabel = [[UILabel alloc] initWithFrame:CGRectMake(16, 146, width - 90, 34)];
+        includeLabel.text = @"Kèm repo vào zip backup tweak";
+        includeLabel.font = [UIFont systemFontOfSize:14];
+        includeLabel.numberOfLines = 2;
+        [header addSubview:includeLabel];
+        self.repoIncludeSwitch.on = [TPRepo includeInBackupZip];
+        self.repoIncludeSwitch.frame = CGRectMake(width - 67, 148, 51, 31);
+        [header addSubview:self.repoIncludeSwitch];
+        UIButton *exportButton = [UIButton buttonWithType:UIButtonTypeSystem];
+        [exportButton setTitle:[NSString stringWithFormat:@"Xuất %lu repo",
+                                (unsigned long)self.repos.count]
+                      forState:UIControlStateNormal];
+        exportButton.titleLabel.font = [UIFont boldSystemFontOfSize:16];
+        exportButton.backgroundColor = [UIColor colorWithRed:0.04 green:0.62 blue:0.35 alpha:1.0];
+        [exportButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+        exportButton.layer.cornerRadius = 14;
+        exportButton.frame = CGRectMake(16, 188, width - 32, 44);
+        exportButton.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+        [exportButton addTarget:self action:@selector(exportReposTapped)
+               forControlEvents:UIControlEventTouchUpInside];
+        [header addSubview:exportButton];
+        self.tableView.tableHeaderView = header;
+        UIView *footer = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, 72)];
+        UIButton *importButton = [UIButton buttonWithType:UIButtonTypeSystem];
+        [importButton setTitle:@"Nhập repo từ file .txt / .zip" forState:UIControlStateNormal];
+        importButton.titleLabel.font = [UIFont boldSystemFontOfSize:15];
+        importButton.layer.cornerRadius = 14;
+        importButton.frame = CGRectMake(16, 10, width - 32, 46);
+        importButton.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+        [importButton addTarget:self action:@selector(importReposTapped)
+               forControlEvents:UIControlEventTouchUpInside];
+        [footer addSubview:importButton];
+        self.tableView.tableFooterView = footer;
+        return;
+    }
     BOOL restore = [self restoreMode];
     UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, restore ? 168 : 128)];
     self.modeControl.frame = CGRectMake(16, 8, width - 32, 34);
@@ -422,11 +605,41 @@
 }
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
+    if ([self repoMode]) return [self visibleRepos].count > 0 ? 1 : 0;
     if ([self restoreMode]) return self.restoreEntries.count > 0 ? 1 : 0;
     return (NSInteger)self.sections.count;
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    if ([self repoMode]) {
+        NSUInteger count = [self visibleRepos].count;
+        if (count <= 5) return (NSInteger)count;
+        return self.repoExpanded ? (NSInteger)count + 1 : 6;
+    }
+    if ([self repoMode]) {
+        NSArray<NSDictionary<NSString *, NSString *> *> *repos = [self visibleRepos];
+        NSUInteger count = repos.count;
+        if (count > 5 && indexPath.row == (self.repoExpanded ? (NSInteger)count : 5)) {
+            cell.textLabel.text = self.repoExpanded
+                ? @"Thu gọn danh sách ▲"
+                : [NSString stringWithFormat:@"Còn %lu repo nữa ở dưới — bấm để xổ xuống xem ▼",
+                   (unsigned long)(count - 5)];
+            cell.textLabel.textColor = [UIColor systemBlueColor];
+            cell.textLabel.textAlignment = NSTextAlignmentCenter;
+            cell.detailTextLabel.text = nil;
+            cell.accessoryView = nil;
+            return cell;
+        }
+        if (indexPath.row < 0 || indexPath.row >= (NSInteger)count) {
+            cell.textLabel.text = nil; cell.detailTextLabel.text = nil; cell.accessoryView = nil;
+            return cell;
+        }
+        NSDictionary *repo = repos[(NSUInteger)indexPath.row];
+        cell.textLabel.text = repo[@"name"];
+        cell.detailTextLabel.text = repo[@"url"];
+        cell.accessoryView = nil;
+        return cell;
+    }
     if ([self restoreMode]) {
         NSUInteger count = self.restoreEntries.count;
         if (count <= 5) return (NSInteger)count;
@@ -438,6 +651,9 @@
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+    if ([self repoMode]) {
+        return [NSString stringWithFormat:@"Repo Sileo • %lu", (unsigned long)[self visibleRepos].count];
+    }
     if ([self restoreMode]) {
         return [NSString stringWithFormat:@"Kho restore • %lu mục", (unsigned long)self.restoreEntries.count];
     }
@@ -565,6 +781,14 @@
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if ([self repoMode]) {
+        NSUInteger count = [self visibleRepos].count;
+        if (count > 5 && indexPath.row == (self.repoExpanded ? (NSInteger)count : 5)) {
+            self.repoExpanded = !self.repoExpanded;
+            [tableView reloadData];
+        }
+        return;
+    }
     if ([self restoreMode]) {
         NSUInteger count = self.restoreEntries.count;
         if (count > 5 && indexPath.row == (self.restoreExpanded ? (NSInteger)count : 5)) {
@@ -606,7 +830,7 @@
 
 - (UISwipeActionsConfiguration *)tableView:(UITableView *)tableView
     trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath {
-    if ([self restoreMode]) return nil;
+    if ([self restoreMode] || [self repoMode]) return nil;
     NSArray<TPBackupItem *> *sectionItems = [self itemsForSection:indexPath.section];
     if (indexPath.row < 0 || indexPath.row >= (NSInteger)sectionItems.count) return nil;
     TPBackupItem *item = sectionItems[(NSUInteger)indexPath.row];

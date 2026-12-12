@@ -384,6 +384,145 @@ static int TPCmdDpkgRemove(NSArray<NSString *> *args) {
     return code;
 }
 
+
+// Chi muc prefs toan may: duyet MOT lan cac vung du lieu, in duong dan file
+// du lieu (.plist/.json/.db/.sqlite). App cache chi muc nay cho ca dot backup,
+// khong quet lai theo tung tweak/tung manh ten nhu truoc (60-90 giay/tweak).
+static NSTimeInterval TPIndexDeadline = 0;
+static void TPIndexRecursive(NSString *dir, NSMutableArray<NSString *> *results, int depth) {
+    if (results.count >= 30000 || depth > 12) return;
+    if (TPIndexDeadline > 0 && [NSDate date].timeIntervalSince1970 > TPIndexDeadline) return;
+    DIR *handle = opendir([dir fileSystemRepresentation]);
+    if (!handle) return;
+    struct dirent *entry = NULL;
+    while ((entry = readdir(handle)) != NULL) {
+        if (results.count >= 30000) break;
+        NSString *name = [NSString stringWithUTF8String:entry->d_name];
+        if ([name isEqualToString:@"."] || [name isEqualToString:@".."]) continue;
+        NSString *lowerName = name.lowercaseString;
+        NSString *full = [dir stringByAppendingPathComponent:name];
+        struct stat st;
+        if (lstat([full fileSystemRepresentation], &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) {
+            // Vung nang/khong lien quan + thung rac: khong bao gio la prefs that.
+            if ([lowerName isEqualToString:@"snapshots"] ||
+                [lowerName isEqualToString:@"preboot"] ||
+                [lowerName isEqualToString:@"cores"] ||
+                [lowerName isEqualToString:@"mobilesoftwareupdate"] ||
+                [lowerName isEqualToString:@"caches"] ||
+                [lowerName isEqualToString:@"cache"] ||
+                [lowerName isEqualToString:@"tmp"] ||
+                [lowerName isEqualToString:@"trash"] ||
+                [lowerName isEqualToString:@".trash"] ||
+                [lowerName isEqualToString:@"dcim"] ||
+                [lowerName isEqualToString:@"photodata"]) continue;
+            if ([lowerName hasSuffix:@".app"] || [lowerName hasSuffix:@".framework"] ||
+                [lowerName hasSuffix:@".bundle"] || [lowerName hasSuffix:@".appex"]) continue;
+            TPIndexRecursive(full, results, depth + 1);
+        } else if (S_ISREG(st.st_mode)) {
+            if ([lowerName hasSuffix:@".plist"] || [lowerName hasSuffix:@".json"] ||
+                [lowerName hasSuffix:@".db"] || [lowerName hasSuffix:@".sqlite"] ||
+                [lowerName hasSuffix:@".sqlite3"]) {
+                [results addObject:full];
+            }
+        }
+    }
+    closedir(handle);
+}
+
+static int TPCmdIndexPrefs(void) {
+    NSMutableArray<NSString *> *roots = [NSMutableArray array];
+    if (TPJBRoot().length > 0) [roots addObject:TPJBRoot()];
+    [roots addObjectsFromArray:@[@"/var/mobile", @"/var/containers"]];
+    if (TPJBRoot().length == 0) [roots addObject:@"/Library"];
+    NSMutableArray<NSString *> *results = [NSMutableArray array];
+    TPIndexDeadline = [NSDate date].timeIntervalSince1970 + 25.0;
+    NSDate *started = [NSDate date];
+    for (NSString *root in roots) {
+        TPIndexRecursive(root, results, 0);
+        if (results.count >= 30000) break;
+    }
+    for (NSString *path in results) printf("%s\n", path.UTF8String);
+    TPHelperLog(@"index-prefs -> %lu file trong %.1f giay",
+                (unsigned long)results.count, -[started timeIntervalSinceNow]);
+    return 0;
+}
+
+// Them repo vao Sileo/apt: doc file tam app ghi (moi dong "deb <url> ./"),
+// kiem tra tung dong, sao luu file cu, gop vao tweakpacker-import.list,
+// chong trung theo URL. In "added=X duplicate=Y failed=Z".
+static int TPCmdAddSources(NSArray<NSString *> *args) {
+    if (args.count < 2) return 2;
+    NSString *srcPath = args[1];
+    if (!TPValidPath(srcPath)) return 2;
+    NSString *raw = [NSString stringWithContentsOfFile:srcPath encoding:NSUTF8StringEncoding error:nil];
+    if (!raw) { fprintf(stderr, "Khong doc duoc file repo tam\n"); return 1; }
+    NSString *root = TPJBRoot();
+    NSString *dir = [root stringByAppendingString:@"/etc/apt/sources.list.d"];
+    NSString *dest = [dir stringByAppendingString:@"/tweakpacker-import.list"];
+    [[NSFileManager defaultManager] createDirectoryAtPath:dir
+                              withIntermediateDirectories:YES attributes:nil error:nil];
+    NSMutableSet<NSString *> *knownURLs = [NSMutableSet set];
+    NSMutableArray<NSString *> *lines = [NSMutableArray array];
+    NSString *existing = [NSString stringWithContentsOfFile:dest encoding:NSUTF8StringEncoding error:nil];
+    if (existing.length > 0) {
+        // Sao luu file nguon cu truoc khi ghi de.
+        NSString *backup = [NSString stringWithFormat:@"%@.bak-%ld", dest,
+                            (long)[NSDate date].timeIntervalSince1970];
+        [existing writeToFile:backup atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        for (NSString *line in [existing componentsSeparatedByString:@"\n"]) {
+            NSString *trimmed = [line stringByTrimmingCharactersInSet:
+                                 [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+            if (trimmed.length == 0) continue;
+            [lines addObject:trimmed];
+            NSArray<NSString *> *parts = [trimmed componentsSeparatedByCharactersInSet:
+                                          [NSCharacterSet whitespaceCharacterSet]];
+            for (NSString *part in parts) {
+                if ([part hasPrefix:@"http://"] || [part hasPrefix:@"https://"]) {
+                    [knownURLs addObject:part.lowercaseString];
+                }
+            }
+        }
+    }
+    NSUInteger added = 0, duplicate = 0, failed = 0;
+    for (NSString *line in [raw componentsSeparatedByString:@"\n"]) {
+        NSString *trimmed = [line stringByTrimmingCharactersInSet:
+                             [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (trimmed.length == 0 || [trimmed hasPrefix:@"#"]) continue;
+        NSArray<NSString *> *parts = [trimmed componentsSeparatedByCharactersInSet:
+                                      [NSCharacterSet whitespaceCharacterSet]];
+        NSMutableArray<NSString *> *clean = [NSMutableArray array];
+        for (NSString *part in parts) if (part.length > 0) [clean addObject:part];
+        BOOL ok = clean.count >= 2 && [clean[0] isEqualToString:@"deb"] &&
+                  ([clean[1] hasPrefix:@"https://"] || [clean[1] hasPrefix:@"http://"]) &&
+                  ![clean[1] containsString:@"\""] && ![clean[1] containsString:@"'"] &&
+                  ![clean[1] containsString:@"\n"];
+        if (!ok) { failed++; continue; }
+        NSString *urlKey = [clean[1] lowercaseString];
+        if ([knownURLs containsObject:urlKey]) { duplicate++; continue; }
+        [knownURLs addObject:urlKey];
+        NSString *suite = clean.count >= 3 ? clean[2] : @"./";
+        [lines addObject:[NSString stringWithFormat:@"deb %@ %@", clean[1], suite]];
+        added++;
+    }
+    NSString *out = [[lines componentsJoinedByString:@"\n"] stringByAppendingString:@"\n"];
+    NSString *tmp = [dest stringByAppendingString:@".tp-tmp"];
+    if (![out writeToFile:tmp atomically:NO encoding:NSUTF8StringEncoding error:nil] ||
+        rename([tmp fileSystemRepresentation], [dest fileSystemRepresentation]) != 0) {
+        fprintf(stderr, "Khong ghi duoc %s\n", dest.UTF8String);
+        unlink([tmp fileSystemRepresentation]);
+        return 1;
+    }
+    chmod([dest fileSystemRepresentation], 0644);
+    chown([dest fileSystemRepresentation], 0, 0);
+    printf("added=%lu duplicate=%lu failed=%lu\n",
+           (unsigned long)added, (unsigned long)duplicate, (unsigned long)failed);
+    TPHelperLog(@"add-sources -> them %lu, trung %lu, loi %lu (%@)",
+                (unsigned long)added, (unsigned long)duplicate,
+                (unsigned long)failed, dest);
+    return 0;
+}
+
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
         // Setuid root: nâng euid lên 0 thật sự để ghi được vùng hệ thống.
@@ -424,6 +563,8 @@ int main(int argc, const char *argv[]) {
             return TPCmdSearch(args);
         }
         if ([command isEqualToString:@"dpkg-remove"]) return TPCmdDpkgRemove(args);
+        if ([command isEqualToString:@"index-prefs"]) return TPCmdIndexPrefs();
+        if ([command isEqualToString:@"add-sources"]) return TPCmdAddSources(args);
         fprintf(stderr, "Lenh khong duoc phep: %s\n", command.UTF8String);
         return 2;
     }

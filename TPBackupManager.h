@@ -50,6 +50,7 @@
 @property (nonatomic, copy) NSString *zipPassword;   // rỗng = không mật khẩu
 @property (nonatomic, assign) BOOL includePrefs;
 @property (nonatomic, assign) BOOL includeData;
+@property (nonatomic, assign) BOOL includeRepo;      // kem file repo Sileo vao zip backup
 + (instancetype)defaultOptions;
 @end
 

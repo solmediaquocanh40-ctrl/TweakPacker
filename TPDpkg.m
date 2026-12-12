@@ -445,19 +445,68 @@ static NSUInteger TPLongestCommonPrefixLength(NSString *a, NSString *b) {
     return i;
 }
 
-+ (NSArray<NSDictionary<NSString *, NSString *> *> *)prefsFilesForPackage:(TPPackage *)package {
-    NSFileManager *fm = [NSFileManager defaultManager];
-    NSMutableArray<NSDictionary<NSString *, NSString *> *> *results = [NSMutableArray array];
-    NSMutableSet<NSString *> *seen = [NSMutableSet set];
-    void (^addFile)(NSString *, NSString *) = ^(NSString *label, NSString *path) {
-        if (path.length == 0 || [seen containsObject:path]) return;
-        if (![TPDpkg pathExistsAt:path]) return;
-        [seen addObject:path];
-        [results addObject:@{ @"label": label ?: @"", @"source": path }];
-        TPLog(@"Prefs: tim thay [%@] -> %@", label, path);
-    };
++ (BOOL)isExcludedPrefsPath:(NSString *)path {
+    NSString *lower = path.lowercaseString;
+    return [lower containsString:@"/trash/"] ||
+           [lower containsString:@"/.trash/"] ||
+           [lower containsString:@"/documents/tweakpacker/"] ||
+           [lower containsString:@"/library/preferencebundles/"] ||
+           [lower containsString:@"/library/preferenceloader/"] ||
+           [lower containsString:@"/var/lib/dpkg/"] ||
+           [lower containsString:@"/library/dpkg/"] ||
+           [lower hasSuffix:@".manifest.json"] ||
+           [lower containsString:@"/caches/"];
+}
 
-    // Lớp 1: domain ứng viên (package ID + defaults trong Root.plist + bundle id của PreferenceBundle).
+// Chi muc file du lieu toan may: dung MOT lan qua helper root, cache 10 phut
+// cho ca dot backup. Truoc day moi tweak quet lai toan may theo tung manh ten
+// (60-90 giay/tweak); gio cac tweak sau chi tra trong chi muc.
++ (NSArray<NSString *> *)prefsIndex {
+    static NSArray<NSString *> *index = nil;
+    static NSDate *builtAt = nil;
+    @synchronized (self) {
+        if (index && builtAt && -[builtAt timeIntervalSinceNow] < 600.0) {
+            return index;
+        }
+    }
+    NSDate *started = [NSDate date];
+    NSArray<NSString *> *paths = [TPHelperClient prefsIndexPaths];
+    @synchronized (self) {
+        index = paths ?: @[];
+        builtAt = [NSDate date];
+    }
+    TPLog(@"Chi muc prefs toan may: %lu file du lieu, dung trong %.1f giay (cache 10 phut cho ca dot backup)",
+          (unsigned long)index.count, -[started timeIntervalSinceNow]);
+    return index;
+}
+
++ (NSSet<NSString *> *)otherPackageDomainsForPackage:(TPPackage *)package {
+    NSMutableSet<NSString *> *others = [NSMutableSet set];
+    for (TPPackage *pkg in [self installedPackages]) {
+        NSString *pid = pkg.packageID.lowercaseString;
+        if (pid.length > 0 && ![pid isEqualToString:package.packageID.lowercaseString]) {
+            [others addObject:pid];
+        }
+    }
+    return [others copy];
+}
+
++ (BOOL)base:(NSString *)base belongsToOtherDomain:(NSSet<NSString *> *)others {
+    // base la ten file bo duoi, chu thuong. Thuoc tweak khac neu bang dung
+    // package ID cua no hoac bat dau bang "<packageID>.".
+    if ([others containsObject:base]) return YES;
+    NSArray<NSString *> *parts = [base componentsSeparatedByString:@"."];
+    if (parts.count < 3) return NO;
+    NSMutableString *prefix = [NSMutableString string];
+    for (NSUInteger i = 0; i + 1 < parts.count; i++) {
+        if (i > 0) [prefix appendString:@"."];
+        [prefix appendString:parts[i]];
+        if (i >= 1 && [others containsObject:[prefix copy]]) return YES;
+    }
+    return NO;
+}
+
++ (NSArray<NSString *> *)exactPrefsDomainsForPackage:(TPPackage *)package {
     NSMutableArray<NSString *> *domains = [[self prefsDomainsForPackage:package] mutableCopy];
     for (NSString *listed in package.listedPaths) {
         NSString *lower = listed.lowercaseString;
@@ -466,148 +515,185 @@ static NSUInteger TPLongestCommonPrefixLength(NSString *a, NSString *b) {
         if (!real) continue;
         NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:real];
         NSString *bundleID = info[@"CFBundleIdentifier"];
-        if ([bundleID isKindOfClass:[NSString class]] && bundleID.length > 0 && ![domains containsObject:bundleID]) {
+        if ([bundleID isKindOfClass:[NSString class]] && bundleID.length > 0 &&
+            ![domains containsObject:bundleID]) {
             [domains addObject:bundleID];
         }
     }
+    return [domains copy];
+}
+
++ (NSString *)confirmedPrefsKeyForPackage:(TPPackage *)package {
+    return [@"TPConfirmedPrefs." stringByAppendingString:package.packageID ?: @""];
+}
+
++ (NSArray<NSString *> *)confirmedPrefsPathsForPackage:(TPPackage *)package {
+    id saved = [[NSUserDefaults standardUserDefaults]
+                objectForKey:[self confirmedPrefsKeyForPackage:package]];
+    if (![saved isKindOfClass:[NSArray class]]) return @[];
+    NSMutableArray<NSString *> *paths = [NSMutableArray array];
+    for (id entry in (NSArray *)saved) {
+        if ([entry isKindOfClass:[NSString class]]) [paths addObject:entry];
+    }
+    return [paths copy];
+}
+
++ (BOOL)isPrefsCandidateConfirmed:(NSString *)path forPackage:(TPPackage *)package {
+    return [[self confirmedPrefsPathsForPackage:package] containsObject:path];
+}
+
++ (void)setPrefsCandidate:(NSString *)path confirmed:(BOOL)confirmed forPackage:(TPPackage *)package {
+    NSMutableArray<NSString *> *paths =
+        [[self confirmedPrefsPathsForPackage:package] mutableCopy];
+    if (confirmed && ![paths containsObject:path]) [paths addObject:path];
+    if (!confirmed) [paths removeObject:path];
+    [[NSUserDefaults standardUserDefaults] setObject:[paths copy]
+                                              forKey:[self confirmedPrefsKeyForPackage:package]];
+    TPLog(@"Prefs ung vien %@ cho %@: %@", confirmed ? @"DA TICK xac nhan" : @"bo tick",
+          package.packageID, path);
+}
+
++ (NSArray<NSDictionary<NSString *, NSString *> *> *)prefsFilesForPackage:(TPPackage *)package {
+    NSMutableArray<NSDictionary<NSString *, NSString *> *> *results = [NSMutableArray array];
+    NSMutableSet<NSString *> *seen = [NSMutableSet set];
+    void (^addFile)(NSString *, NSString *) = ^(NSString *label, NSString *path) {
+        if (path.length == 0 || [seen containsObject:path]) return;
+        if ([TPDpkg isExcludedPrefsPath:path]) return;
+        if (![TPDpkg pathExistsAt:path]) return;
+        [seen addObject:path];
+        [results addObject:@{ @"label": label ?: @"", @"source": path }];
+        TPLog(@"Prefs: tim thay [%@] -> %@", label, path);
+    };
+
+    NSArray<NSString *> *domains = [self exactPrefsDomainsForPackage:package];
+    NSMutableSet<NSString *> *domainLower = [NSMutableSet set];
+    for (NSString *domain in domains) [domainLower addObject:domain.lowercaseString];
     NSArray<NSString *> *dirs = [self preferencesDirectories];
+
+    // Lop 1: dung chinh xac <domain>.plist trong moi thu muc Preferences.
     for (NSString *domain in domains) {
         for (NSString *dir in dirs) {
-            addFile(domain, [dir stringByAppendingPathComponent:[domain stringByAppendingString:@".plist"]]);
+            addFile(domain, [dir stringByAppendingPathComponent:
+                             [domain stringByAppendingString:@".plist"]]);
         }
     }
-
-    // Lớp 1b: file prefs phụ dạng <domain>.*.plist trong thư mục Preferences.
+    // Lop 1b: file phu <domain>.*.plist (khop tien to domain + dau cham).
     for (NSString *dir in dirs) {
         for (NSString *file in [self listDirectoryAtPath:dir]) {
             if (![file.lowercaseString hasSuffix:@".plist"]) continue;
             NSString *base = file.stringByDeletingPathExtension;
-            for (NSString *domain in domains) {
-                if ([base isEqualToString:domain] || [base hasPrefix:[domain stringByAppendingString:@"."]]) {
+            NSString *baseLower = base.lowercaseString;
+            for (NSString *domain in domainLower) {
+                if ([baseLower isEqualToString:domain] ||
+                    [baseLower hasPrefix:[domain stringByAppendingString:@"."]]) {
                     addFile(base, [dir stringByAppendingPathComponent:file]);
                     break;
                 }
             }
         }
     }
-
-    // Lớp 2: quét tên gần giống (domain không trùng package ID vẫn bắt được).
-    NSString *pidLower = package.packageID.lowercaseString;
-    NSString *lastComp = [[pidLower componentsSeparatedByString:@"."] lastObject] ?: pidLower;
-    for (NSString *dir in dirs) {
-        for (NSString *file in [self listDirectoryAtPath:dir]) {
-            if (![file.lowercaseString hasSuffix:@".plist"]) continue;
-            NSString *base = file.stringByDeletingPathExtension.lowercaseString;
-            BOOL nameHit = (lastComp.length >= 4 && [base containsString:lastComp]);
-            BOOL prefixHit = TPLongestCommonPrefixLength(base, pidLower) >= 12;
-            if ([base isEqualToString:pidLower] || nameHit || prefixHit) {
-                addFile(base, [dir stringByAppendingPathComponent:file]);
+    // Lop 2: file dung ten domain nam o noi khac (container app, group
+    // container, Application Support...) — tra trong chi muc toan may.
+    NSMutableSet<NSString *> *installedReal = [NSMutableSet set];
+    for (NSString *listed in package.listedPaths) {
+        NSString *real = [self realPathForListedPath:listed];
+        if (real) [installedReal addObject:real];
+        [installedReal addObject:listed];
+    }
+    for (NSString *path in [self prefsIndex]) {
+        if ([installedReal containsObject:path]) continue;
+        NSString *file = path.lastPathComponent;
+        if (![file.lowercaseString hasSuffix:@".plist"]) continue;
+        NSString *base = file.stringByDeletingPathExtension;
+        NSString *baseLower = base.lowercaseString;
+        for (NSString *domain in domainLower) {
+            if ([baseLower isEqualToString:domain] ||
+                [baseLower hasPrefix:[domain stringByAppendingString:@"."]]) {
+                addFile(base, path);
+                break;
             }
         }
     }
-
-    // Lớp 3: thư mục riêng của tweak trong Library (vd /var/jb/Library/LiquidGlaze/).
-    if (lastComp.length >= 4) {
-        NSArray<NSString *> *libraryRoots = @[[[self jbPrefix] stringByAppendingString:@"/Library"], @"/var/mobile/Library"];
-        for (NSString *root in libraryRoots) {
-            for (NSString *folder in [self listDirectoryAtPath:root]) {
-                if (![folder.lowercaseString containsString:lastComp]) continue;
-                NSString *folderPath = [root stringByAppendingPathComponent:folder];
-                BOOL isDir = NO;
-                if (![fm fileExistsAtPath:folderPath isDirectory:&isDir] || !isDir) continue;
-                NSUInteger added = 0;
-                for (NSString *file in [self listDirectoryAtPath:folderPath]) {
-                    if (![file.lowercaseString hasSuffix:@".plist"]) continue;
-                    if (added >= 5) break;
-                    addFile([NSString stringWithFormat:@"%@/%@", folder, file], [folderPath stringByAppendingPathComponent:file]);
-                    added++;
-                }
-            }
-        }
+    // Lop 3: file ung vien anh da tick xac nhan o trang chi tiet tweak.
+    for (NSString *path in [self confirmedPrefsPathsForPackage:package]) {
+        addFile(path.lastPathComponent, path);
     }
 
-    // Lop 4: Application Support + Documents + Library (thu muc rieng, file .plist/.json/.db).
-    NSMutableArray<NSString *> *checked = [dirs mutableCopy];
-    if (lastComp.length >= 4) {
-        NSArray<NSString *> *dataRoots = @[
-            @"/var/mobile/Library/Application Support",
-            [[self jbPrefix] stringByAppendingString:@"/Library/Application Support"],
-            @"/var/mobile/Documents",
-        ];
-        for (NSString *root in dataRoots) {
-            [checked addObject:root];
-            for (NSString *folder in [self listDirectoryAtPath:root]) {
-                if (![folder.lowercaseString containsString:lastComp]) continue;
-                NSString *folderPath = [root stringByAppendingPathComponent:folder];
-                for (NSString *file in [self listDirectoryAtPath:folderPath]) {
-                    NSString *fl = file.lowercaseString;
-                    if ([fl hasSuffix:@".plist"] || [fl hasSuffix:@".json"] ||
-                        [fl hasSuffix:@".db"] || [fl hasSuffix:@".sqlite"] ||
-                        [fl hasSuffix:@".sqlite3"]) {
-                        addFile([NSString stringWithFormat:@"%@/%@", folder, file],
-                                [folderPath stringByAppendingPathComponent:file]);
-                    }
-                }
-            }
-        }
-    }
-
-    // Lop 5: tim toan may qua helper root theo manh ten (domain + khuc cuoi package ID,
-    // khong phan biet hoa thuong) — bat container app, group container, cho luu la.
-    // Chi nhan file du lieu (.plist/.json/.db/.sqlite), loai file cai dat cua chinh goi,
-    // thu muc backup cua TweakPacker va vung dpkg/PreferenceBundles.
-    {
-        NSMutableSet<NSString *> *installedReal = [NSMutableSet set];
-        for (NSString *listed in package.listedPaths) {
-            NSString *real = [self realPathForListedPath:listed];
-            if (real) [installedReal addObject:real];
-            [installedReal addObject:listed];
-        }
-        NSMutableSet<NSString *> *fragments = [NSMutableSet set];
-        for (NSString *domain in domains) {
-            if (domain.length >= 4) [fragments addObject:domain.lowercaseString];
-        }
-        if (lastComp.length >= 4) [fragments addObject:lastComp];
-        NSString *displayFrag = [[package.displayName.lowercaseString
-            componentsSeparatedByCharactersInSet:
-                [[NSCharacterSet alphanumericCharacterSet] invertedSet]]
-            componentsJoinedByString:@""];
-        if (displayFrag.length >= 4) [fragments addObject:displayFrag];
-        [checked addObject:@"toàn máy qua helper root (container app, group container, Application Support, Documents)"];
-        for (NSString *fragment in fragments) {
-            for (NSString *path in [TPHelperClient searchDeviceForFragment:fragment maxResults:60]) {
-                NSString *lower = path.lowercaseString;
-                if (!([lower hasSuffix:@".plist"] || [lower hasSuffix:@".json"] ||
-                      [lower hasSuffix:@".db"] || [lower hasSuffix:@".sqlite"] ||
-                      [lower hasSuffix:@".sqlite3"])) continue;
-                if ([installedReal containsObject:path]) continue;
-                if ([lower containsString:@"/documents/tweakpacker/"] ||
-                    [lower containsString:@"/library/preferencebundles/"] ||
-                    [lower containsString:@"/library/preferenceloader/"] ||
-                    [lower containsString:@"/var/lib/dpkg/"] ||
-                    [lower hasSuffix:@".manifest.json"]) continue;
-                // Chi lay file nam trong vung du lieu nguoi dung, khong lay file he thong trung ten.
-                BOOL userArea = [lower containsString:@"/library/preferences/"] ||
-                    [lower containsString:@"/containers/"] ||
-                    [lower containsString:@"application support/"] ||
-                    [lower hasPrefix:@"/var/mobile/documents/"] ||
-                    [lower containsString:@"/library/"] ;
-                if (!userArea) continue;
-                addFile(path.lastPathComponent, path);
-            }
-        }
-    }
-
-    TPLastPrefsReport = [NSString stringWithFormat:@"%@; tên miền ứng viên: %@",
-                         [checked componentsJoinedByString:@", "],
-                         [domains componentsJoinedByString:@", "]];
+    TPLastPrefsReport = [NSString stringWithFormat:
+        @"%@; tên miền đúng chính xác: %@ (file khớp mảnh tên chỉ là ứng viên, không tự kèm)",
+        [dirs componentsJoinedByString:@", "],
+        [domains componentsJoinedByString:@", "]];
     if (results.count == 0) {
-        TPLog(@"Prefs: %@ — KHONG tim thay file prefs nao. Da kiem: %@; helper: %@",
+        TPLog(@"Prefs: %@ — KHONG tim thay file prefs dung domain. Da kiem: %@; helper: %@",
               package.packageID, TPLastPrefsReport, [TPHelperClient helperStatusText]);
     } else {
-        TPLog(@"Prefs: %@ — tong cong %lu file. Da kiem: %@",
+        TPLog(@"Prefs: %@ — tong cong %lu file dung domain/xac nhan. Da kiem: %@",
               package.packageID, (unsigned long)results.count, TPLastPrefsReport);
     }
+    return [results copy];
+}
+
++ (NSArray<NSDictionary<NSString *, NSString *> *> *)prefsCandidatesForPackage:(TPPackage *)package {
+    NSMutableArray<NSDictionary<NSString *, NSString *> *> *results = [NSMutableArray array];
+    NSMutableSet<NSString *> *seen = [NSMutableSet set];
+    NSSet<NSString *> *others = [self otherPackageDomainsForPackage:package];
+    NSArray<NSString *> *domains = [self exactPrefsDomainsForPackage:package];
+    NSMutableSet<NSString *> *domainLower = [NSMutableSet set];
+    for (NSString *domain in domains) [domainLower addObject:domain.lowercaseString];
+    NSMutableSet<NSString *> *exactPaths = [NSMutableSet set];
+    for (NSDictionary *found in [self prefsFilesForPackage:package]) {
+        [exactPaths addObject:found[@"source"] ?: @""];
+    }
+    NSString *pidLower = package.packageID.lowercaseString;
+    NSString *lastComp = [[pidLower componentsSeparatedByString:@"."] lastObject] ?: pidLower;
+    NSMutableSet<NSString *> *fragments = [NSMutableSet set];
+    if (lastComp.length >= 4) [fragments addObject:lastComp];
+    NSString *displayFrag = [[package.displayName.lowercaseString
+        componentsSeparatedByCharactersInSet:
+            [[NSCharacterSet alphanumericCharacterSet] invertedSet]]
+        componentsJoinedByString:@""];
+    if (displayFrag.length >= 5) [fragments addObject:displayFrag];
+    if (fragments.count == 0) return @[];
+
+    NSMutableSet<NSString *> *installedReal = [NSMutableSet set];
+    for (NSString *listed in package.listedPaths) {
+        NSString *real = [self realPathForListedPath:listed];
+        if (real) [installedReal addObject:real];
+        [installedReal addObject:listed];
+    }
+    for (NSString *path in [self prefsIndex]) {
+        if (results.count >= 30) break;
+        if ([seen containsObject:path] || [exactPaths containsObject:path]) continue;
+        if ([installedReal containsObject:path]) continue;
+        if ([self isExcludedPrefsPath:path]) continue;
+        NSString *file = path.lastPathComponent;
+        NSString *base = file.stringByDeletingPathExtension.lowercaseString;
+        BOOL exactDomain = NO;
+        for (NSString *domain in domainLower) {
+            if ([base isEqualToString:domain] ||
+                [base hasPrefix:[domain stringByAppendingString:@"."]]) {
+                exactDomain = YES;
+                break;
+            }
+        }
+        if (exactDomain) continue; // da nam trong danh sach tu dong kem
+        if ([self base:base belongsToOtherDomain:others]) continue;
+        NSString *parent = path.stringByDeletingLastPathComponent.lastPathComponent.lowercaseString;
+        BOOL hit = NO;
+        for (NSString *fragment in fragments) {
+            if ([base containsString:fragment] || [parent containsString:fragment]) {
+                hit = YES;
+                break;
+            }
+        }
+        if (!hit) continue;
+        [seen addObject:path];
+        [results addObject:@{ @"label": file, @"source": path,
+                              @"reason": @"khớp mảnh tên, chưa chắc của tweak này" }];
+        TPLog(@"Prefs UNG VIEN (khong tu kem) cho %@: %@", package.packageID, path);
+    }
+    TPLog(@"Prefs ung vien %@: %lu file (chi liet ke, khong tu nhung vao .deb)",
+          package.packageID, (unsigned long)results.count);
     return [results copy];
 }
 
@@ -626,8 +712,12 @@ static NSUInteger TPLongestCommonPrefixLength(NSString *a, NSString *b) {
     NSFileManager *fm = [NSFileManager defaultManager];
     for (NSString *root in roots) {
         for (NSString *folder in [self listDirectoryAtPath:root]) {
-            if (![folder.lowercaseString containsString:lastComp]) continue;
-            if ([folder.lowercaseString isEqualToString:@"preferences"]) continue;
+            // Chi thu muc dung ten tweak (khong khop manh ten — tranh gom du lieu tweak khac).
+            NSString *folderLower = folder.lowercaseString;
+            if (![folderLower isEqualToString:lastComp] &&
+                ![folderLower isEqualToString:package.packageID.lowercaseString] &&
+                ![folderLower isEqualToString:package.displayName.lowercaseString]) continue;
+            if ([folderLower isEqualToString:@"preferences"]) continue;
             NSString *folderPath = [root stringByAppendingPathComponent:folder];
             BOOL isDir = NO;
             if (![fm fileExistsAtPath:folderPath isDirectory:&isDir] || !isDir) continue;

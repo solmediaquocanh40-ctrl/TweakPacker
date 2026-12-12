@@ -50,11 +50,18 @@
 + (NSArray<NSString *> *)prefsDomainsForPackage:(TPPackage *)package;
 // Mọi thư mục Preferences cần dò: /var/mobile/Library/Preferences + <jbroot>/Library/Preferences.
 + (NSArray<NSString *> *)preferencesDirectories;
-// Dò file prefs THẬT của gói theo 3 lớp: (1) domain ứng viên x mọi thư mục Preferences;
-// (2) quét tên file gần giống trong các thư mục Preferences (domain lạ kiểu liquidglz1);
-// (3) thư mục riêng của tweak trong Library (vd Library/LiquidGlaze/prefs.plist).
-// Trả về [{label, source}] — source là đường dẫn gốc tuyệt đối, restore sẽ trả file về đúng đó. Có ghi log từng file tìm thấy.
+// File prefs TU DONG kem theo backup: CHI domain dung chinh xac (package ID,
+// bundle ID, defaults khai trong PreferenceBundle), <domain>.plist va
+// <domain>.*.plist, cong file ung vien anh da tick xac nhan o trang chi tiet.
+// File khop manh ten gan giong KHONG tu kem nua (1.2.3 gom nham prefs tweak khac).
 + (NSArray<NSDictionary<NSString *, NSString *> *> *)prefsFilesForPackage:(TPPackage *)package;
+// Ung vien prefs khop manh ten (chua chac cua tweak nay) — chi liet ke de anh
+// tick xac nhan, khong bao gio tu nhung vao .deb. Loai thung rac/thu muc backup/
+// domain dung cua tweak khac.
++ (NSArray<NSDictionary<NSString *, NSString *> *> *)prefsCandidatesForPackage:(TPPackage *)package;
+// Tick/bo tick xac nhan mot file ung vien cho mot goi (luu ben qua cac dot backup).
++ (BOOL)isPrefsCandidateConfirmed:(NSString *)path forPackage:(TPPackage *)package;
++ (void)setPrefsCandidate:(NSString *)path confirmed:(BOOL)confirmed forPackage:(TPPackage *)package;
 // Tom tat cac noi da ra prefs o lan quet gan nhat (de hien cho nguoi dung khi khong thay).
 + (NSString *)lastPrefsSearchReport;
 // Dữ liệu riêng của tweak ngoài prefs (thư mục Library/<Tên>, Application Support...).

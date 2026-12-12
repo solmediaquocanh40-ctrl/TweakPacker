@@ -228,4 +228,27 @@ extern char **environ;
     return [self runCommand:@[@"dpkg-remove", packageID ?: @""] output:outOutput] == 0;
 }
 
+
++ (NSArray<NSString *> *)prefsIndexPaths {
+    NSString *output = nil;
+    int code = [self runCommand:@[@"index-prefs"] output:&output];
+    if (code != 0) {
+        TPLog(@"Helper index-prefs loi %d (%@)", code, output ?: @"");
+        return @[];
+    }
+    NSMutableArray<NSString *> *paths = [NSMutableArray array];
+    for (NSString *line in [output componentsSeparatedByString:@"\n"]) {
+        if ([line hasPrefix:@"/"]) [paths addObject:line];
+    }
+    return [paths copy];
+}
+
++ (BOOL)installSourcesFromFile:(NSString *)filePath output:(NSString **)outOutput {
+    int code = [self runCommand:@[@"add-sources", filePath ?: @""] output:outOutput];
+    if (code != 0) {
+        TPLog(@"Helper add-sources loi %d (%@)", code, outOutput ? (*outOutput ?: @"") : @"");
+    }
+    return code == 0;
+}
+
 @end

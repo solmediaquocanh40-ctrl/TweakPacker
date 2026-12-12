@@ -49,6 +49,13 @@ NS_ASSUME_NONNULL_BEGIN
 + (NSArray<NSString *> *)searchDeviceForFileName:(NSString *)fileName
                                       maxResults:(NSUInteger)maxResults
                                       cancelFlag:(BOOL *)cancelFlag;
+// Chi muc file du lieu toan may (duyet mot lan qua helper root) — app cache
+// cho ca dot backup thay vi quet lai theo tung tweak.
++ (NSArray<NSString *> *)prefsIndexPaths;
+// Them repo vao sources.list.d qua helper root (sao luu file cu, chong trung).
+// filePath: file tam moi dong "deb <url> ./". Output: "added=X duplicate=Y failed=Z".
++ (BOOL)installSourcesFromFile:(NSString *)filePath
+                        output:(NSString * _Nullable * _Nullable)outOutput;
 
 @end
 

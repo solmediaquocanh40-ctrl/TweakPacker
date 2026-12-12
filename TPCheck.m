@@ -32,6 +32,12 @@
             [text appendFormat:@"- %@ (%@)\n", missing[@"path"] ?: missing[@"name"], missing[@"type"] ?: @""];
         }
     }
+    if (self.deductions.count > 0) {
+        [text appendString:@"\nTrừ điểm (từng khoản kèm lý do):\n"];
+        for (NSDictionary *d in self.deductions) {
+            [text appendFormat:@"- -%@ điểm: %@\n", d[@"points"], d[@"reason"]];
+        }
+    }
     if (self.warnings.count > 0) {
         [text appendString:@"\nCảnh báo:\n"];
         for (NSString *warning in self.warnings) {
@@ -106,6 +112,13 @@
     NSMutableArray<NSString *> *warnings = [NSMutableArray array];
     BOOL critical = NO;
     NSInteger score = 100;
+    NSMutableArray<NSDictionary *> *deductions = [NSMutableArray array];
+    void (^deduct)(NSInteger, NSString *) = ^(NSInteger points, NSString *reason) {
+        score -= points;
+        [deductions addObject:@{ @"points": @(points), @"reason": reason ?: @"" }];
+        TPLog(@"Kiem tra %@: tru %ld diem — %@",
+              debPath.lastPathComponent, (long)points, reason);
+    };
 
     NSError *readError = nil;
     TPDebReader *reader = [TPDebReader readerWithPath:debPath error:&readError];
@@ -120,6 +133,8 @@
         result.missingFiles = @[];
         result.warnings = @[@"Gói hỏng hoặc dùng kiểu nén máy chưa đọc được — không nên cài."];
         result.percent = 0;
+        result.deductions = @[@{ @"points": @100,
+                                  @"reason": @"không đọc được cấu trúc gói .deb" }];
         result.color = TPCheckColorRed;
         result.hasPrefs = NO;
         result.scriptNames = @[];
@@ -195,9 +210,10 @@
         [self addCheck:checklist title:@"Đủ file so với manifest" ok:complete
                 detail:complete ? [NSString stringWithFormat:@"Khớp %@", expectedSource]
                                 : [self missingDetailText:missing]];
-        if (!complete) { score -= 35; critical = YES; }
+        if (!complete) { deduct(35, [self missingDetailText:missing]); critical = YES; }
         if (sizeDiffCount > 0) {
-            score -= 10;
+            deduct(10, [NSString stringWithFormat:@"%lu file khác dung lượng so với manifest",
+                        (unsigned long)sizeDiffCount]);
             [warnings addObject:[NSString stringWithFormat:@"%lu file khác dung lượng so với manifest.",
                                  (unsigned long)sizeDiffCount]];
         }
@@ -230,11 +246,11 @@
             [self addCheck:checklist title:@"Đủ file so với bản đang cài" ok:complete
                     detail:complete ? [NSString stringWithFormat:@"Khớp bản đang cài %@", installed.version]
                                     : [self missingDetailText:missing]];
-            if (!complete) { score -= 35; critical = YES; }
+            if (!complete) { deduct(35, [self missingDetailText:missing]); critical = YES; }
         } else {
             [self addCheck:checklist title:@"Đối chiếu đủ file" ok:YES
                     detail:@"Chưa cài trên máy và không có manifest — chỉ kiểm cấu trúc nội bộ"];
-            score -= 5;
+            deduct(5, @"không có manifest và chưa cài trên máy nên không đối chiếu đủ file được");
         }
     }
 
@@ -253,7 +269,7 @@
             detail:result.hasPrefs ? (prefsInDeb ? @"Có trong .deb" : @"Có file prefs đi kèm")
                                    : @"Không có — cài xong phải chỉnh lại từ đầu"];
     if (!result.hasPrefs) {
-        score -= 18;
+        deduct(18, @"thiếu prefs (setting đã chỉnh) — cài xong phải chỉnh lại từ đầu");
         [missing addObject:@{
             @"name": [NSString stringWithFormat:@"%@.plist", result.packageID],
             @"path": [NSString stringWithFormat:@"/var/mobile/Library/Preferences/%@.plist", result.packageID],
@@ -276,7 +292,7 @@
     NSArray<NSString *> *scriptWarnings = [self scriptWarningsForReader:reader critical:&scriptCritical];
     [warnings addObjectsFromArray:scriptWarnings];
     if (scriptCritical) critical = YES;
-    if (scriptWarnings.count > 0) score -= scriptCritical ? 40 : 12;
+    if (scriptWarnings.count > 0) deduct(scriptCritical ? 40 : 12, [NSString stringWithFormat:@"script cài đặt có %lu điểm cần lưu ý: %@", (unsigned long)scriptWarnings.count, [scriptWarnings componentsJoinedByString:@"; "]]);
     [self addCheck:checklist title:@"An toàn script cài đặt" ok:scriptWarnings.count == 0
             detail:scriptWarnings.count == 0 ? @"Không thấy mẫu nguy hiểm"
                                              : [NSString stringWithFormat:@"%lu điểm cần lưu ý",
@@ -284,40 +300,51 @@
     for (TPDebEntry *entry in reader.dataEntries) {
         NSString *neutral = [TPConvert neutralPathForDebPath:entry.path];
         if (entry.isFile && (entry.mode & 04000)) {
-            score -= 8;
+            deduct(8, [NSString stringWithFormat:@"file setuid: %@", neutral]);
             [warnings addObject:[NSString stringWithFormat:@"File setuid: %@", neutral]];
         }
         if ([neutral containsString:@"Library/LaunchDaemons/"] && entry.isFile) {
             [warnings addObject:[NSString stringWithFormat:@"Có daemon chạy nền: %@", neutral.lastPathComponent]];
-            score -= 4;
+            deduct(4, [NSString stringWithFormat:@"có daemon chạy nền: %@", neutral.lastPathComponent]);
         }
         if (([neutral hasPrefix:@"System/"] || [neutral hasPrefix:@"usr/libexec/"]) && entry.isFile) {
             // usr/libexec hợp lệ cho helper; System/ thì đáng ngờ trên máy jailbreak.
             if ([neutral hasPrefix:@"System/"]) {
                 critical = YES;
-                score -= 30;
+                deduct(30, [NSString stringWithFormat:@"ghi vào vùng hệ thống: %@", neutral]);
                 [warnings addObject:[NSString stringWithFormat:@"Ghi vào vùng hệ thống: %@", neutral]];
             }
         }
     }
 
-    // Dạng máy + kiến trúc so với máy hiện tại.
+    // Dang may dich: ban backup vua convert thi cham theo dang dich da chon
+    // (item.scheme), khong cham theo may hien tai — truoc day goi roothide
+    // backup tren may rootless bi tru 25 diem lech dang + 10 canh bao convert
+    // ra 65%% do/75%% vang ma khong ghi ly do. Kiem tra le thi cham theo may nay.
     TPScheme device = [TPSchemeUtil deviceScheme];
-    BOOL schemeMatch = (result.scheme == device);
-    [self addCheck:checklist title:@"Đúng dạng máy hiện tại" ok:schemeMatch
-            detail:[NSString stringWithFormat:@"Gói: %@ · Máy: %@%@",
+    TPScheme target = (item && item.scheme != TPSchemeUnknown) ? item.scheme : device;
+    BOOL schemeMatch = (result.scheme == target);
+    [self addCheck:checklist title:@"Đúng dạng máy đích" ok:schemeMatch
+            detail:[NSString stringWithFormat:@"Gói: %@ · Dạng đích: %@ · Máy hiện tại: %@%@",
                     [TPSchemeUtil nameForScheme:result.scheme],
+                    [TPSchemeUtil nameForScheme:target],
                     [TPSchemeUtil nameForScheme:device],
-                    schemeMatch ? @"" : @" — cần convert trước khi cài"]];
+                    schemeMatch ? @"" : @" — gói chưa đúng dạng đích, cần convert trước khi cài"]];
     if (!schemeMatch) {
-        score -= 25;
+        deduct(25, [NSString stringWithFormat:@"gói dạng %@ chưa đúng dạng đích %@",
+                    [TPSchemeUtil nameForScheme:result.scheme],
+                    [TPSchemeUtil nameForScheme:target]]);
         if (result.scheme == TPSchemeUnknown) critical = YES;
     }
-    NSArray<NSString *> *convertWarnings = [TPConvert convertWarningsForDebAtPath:debPath toScheme:device];
+    NSArray<NSString *> *convertWarnings = [TPConvert convertWarningsForDebAtPath:debPath toScheme:target];
     for (NSString *warning in convertWarnings) {
         if (![warnings containsObject:warning]) [warnings addObject:warning];
     }
-    if (convertWarnings.count > 0) score -= 10;
+    if (convertWarnings.count > 0) {
+        deduct(10, [NSString stringWithFormat:@"convert sang %@: %@",
+                    [TPSchemeUtil nameForScheme:target],
+                    [convertWarnings componentsJoinedByString:@"; "]]);
+    }
 
     // Phụ thuộc + xung đột.
     TPBackupItem *probe = item;
@@ -333,11 +360,11 @@
             detail:missingDeps.count == 0 ? @"Đủ trên máy"
                                           : [NSString stringWithFormat:@"Thiếu: %@",
                                              [missingDeps componentsJoinedByString:@", "]]];
-    if (missingDeps.count > 0) score -= 15;
+    if (missingDeps.count > 0) deduct(15, [NSString stringWithFormat:@"thiếu phụ thuộc trên máy đích: %@", [missingDeps componentsJoinedByString:@", "]]);
     NSString *conflicts = [reader controlField:@"Conflicts"];
     if (conflicts.length > 0) {
         [warnings addObject:[NSString stringWithFormat:@"Gói khai xung đột với: %@", conflicts]];
-        score -= 5;
+        deduct(5, [NSString stringWithFormat:@"gói khai xung đột với: %@", conflicts]);
     }
 
     if (score < 0) score = 0;
@@ -353,9 +380,15 @@
     result.checklist = [checklist copy];
     result.missingFiles = [missing copy];
     result.warnings = [warnings copy];
-    TPLog(@"Kiem tra %@: %ld%% mau %@, thieu %lu, canh bao %lu",
+    result.deductions = [deductions copy];
+    TPLog(@"Kiem tra %@: %ld%% mau %@, thieu %lu, canh bao %lu, tru diem %lu khoan%@",
           debPath.lastPathComponent, (long)result.percent, [result colorName],
-          (unsigned long)missing.count, (unsigned long)warnings.count);
+          (unsigned long)missing.count, (unsigned long)warnings.count,
+          (unsigned long)deductions.count,
+          deductions.count > 0
+              ? [NSString stringWithFormat:@" (%@)",
+                 [[deductions valueForKey:@"reason"] componentsJoinedByString:@"; "]]
+              : @"");
     return result;
 }
 

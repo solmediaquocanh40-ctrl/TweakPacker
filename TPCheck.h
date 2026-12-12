@@ -26,6 +26,8 @@ typedef NS_ENUM(NSInteger, TPCheckColor) {
 @property (nonatomic, copy) NSArray<NSDictionary *> *missingFiles;
 // Cảnh báo an toàn / convert.
 @property (nonatomic, copy) NSArray<NSString *> *warnings;
+// Tung khoan tru diem kem ly do: [{points, reason}] — khong con diem tru kho hieu.
+@property (nonatomic, copy) NSArray<NSDictionary *> *deductions;
 @property (nonatomic, assign) BOOL hasPrefs;
 @property (nonatomic, copy) NSArray<NSString *> *scriptNames;
 - (NSString *)colorName;

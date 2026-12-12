@@ -2,6 +2,7 @@
 #import "TPTheme.h"
 #import "TPFormat.h"
 #import "TPLog.h"
+#import "TPRepo.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 @interface TPBackupOptionsViewController () <UIDocumentPickerDelegate>
@@ -16,6 +17,7 @@
 @property (nonatomic, strong) UITextField *passwordField;
 @property (nonatomic, strong) UISwitch *prefsSwitch;
 @property (nonatomic, strong) UISwitch *dataSwitch;
+@property (nonatomic, strong) UISwitch *repoSwitch;
 - (void)startTapped;
 - (void)cancelTapped;
 - (void)chooseFolderTapped;
@@ -72,6 +74,8 @@
     self.prefsSwitch.on = YES;
     self.dataSwitch = [[UISwitch alloc] init];
     self.dataSwitch.on = NO;
+    self.repoSwitch = [[UISwitch alloc] init];
+    self.repoSwitch.on = [TPRepo includeInBackupZip];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -130,6 +134,8 @@
     self.options.zipPassword = self.passwordField.text ?: @"";
     self.options.includePrefs = self.prefsSwitch.on;
     self.options.includeData = self.dataSwitch.on;
+    self.options.includeRepo = self.repoSwitch.on;
+    [TPRepo setIncludeInBackupZip:self.repoSwitch.on];
     TPBackupOptions *result = self.options;
     [self dismissViewControllerAnimated:YES completion:^{
         if (self.completion) self.completion(result);
@@ -170,7 +176,7 @@
         case 0: return 1;
         case 1: return 3;
         case 2: return self.formatControl.selectedSegmentIndex == 1 ? 2 : 1;
-        default: return 2;
+        default: return 3;
     }
 }
 
@@ -248,6 +254,11 @@
         cell.textLabel.text = @"Kèm dữ liệu của tweak";
         cell.detailTextLabel.text = @"Thư mục dữ liệu riêng ngoài prefs";
         cell.accessoryView = self.dataSwitch;
+        return cell;
+    } else if (indexPath.section == 3 && indexPath.row == 2) {
+        cell.textLabel.text = @"Kèm danh sách repo Sileo";
+        cell.detailTextLabel.text = @"repos.txt + repos.json đi kèm zip backup, qua máy mới nhập một lượt";
+        cell.accessoryView = self.repoSwitch;
         return cell;
     }
     if (control) {

@@ -12,6 +12,7 @@
 @interface TPDetailViewController ()
 @property (nonatomic, strong) TPPackage *package;
 @property (nonatomic, copy) NSArray<NSDictionary<NSString *, NSString *> *> *foundPrefs;
+@property (nonatomic, copy) NSArray<NSDictionary<NSString *, NSString *> *> *prefsCandidates;
 - (NSArray<NSArray<NSString *> *> *)infoRows;
 - (void)backupThisPackage;
 - (void)runBackupWithOptions:(TPBackupOptions *)options;
@@ -27,9 +28,25 @@
     if (self) {
         _package = package;
         self.title = package.displayName;
-        _foundPrefs = [TPDpkg prefsFilesForPackage:package];
+        _foundPrefs = @[];
+        _prefsCandidates = @[];
     }
     return self;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    // Ra prefs o nen: lan dau dung chi muc toan may, khong chan man hinh.
+    TPPackage *package = self.package;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSArray *found = [TPDpkg prefsFilesForPackage:package];
+        NSArray *candidates = [TPDpkg prefsCandidatesForPackage:package];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self.foundPrefs = found;
+            self.prefsCandidates = candidates;
+            [self.tableView reloadData];
+        });
+    });
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -65,19 +82,21 @@
 }
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
-    return 3;
+    return self.prefsCandidates.count > 0 ? 4 : 3;
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     if (section == 0) return (NSInteger)[self infoRows].count;
     if (section == 1) return 1;
-    return 3;
+    if (section == 2) return 3;
+    return (NSInteger)self.prefsCandidates.count;
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
     if (section == 0) return @"Thông tin";
     if (section == 1) return @"Mô tả";
-    return @"Thao tác";
+    if (section == 2) return @"Thao tác";
+    return @"Prefs ứng viên — tick xác nhận mới kèm khi backup";
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -102,6 +121,19 @@
         cell.textLabel.font = [UIFont systemFontOfSize:14];
         cell.textLabel.numberOfLines = 0;
         cell.detailTextLabel.text = nil;
+    } else if (indexPath.section == 3) {
+        if (indexPath.row < 0 || indexPath.row >= (NSInteger)self.prefsCandidates.count) return cell;
+        NSDictionary *candidate = self.prefsCandidates[(NSUInteger)indexPath.row];
+        NSString *path = candidate[@"source"] ?: @"";
+        BOOL confirmed = [TPDpkg isPrefsCandidateConfirmed:path forPackage:self.package];
+        cell.textLabel.font = [UIFont systemFontOfSize:14];
+        cell.textLabel.text = [NSString stringWithFormat:@"%@ %@",
+                               confirmed ? @"☑" : @"☐", candidate[@"label"] ?: path.lastPathComponent];
+        cell.detailTextLabel.text = [NSString stringWithFormat:
+            @"%@\nKhớp mảnh tên, chưa chắc của tweak này — tick xác nhận thì lần backup sau mới kèm theo.",
+            path];
+        cell.detailTextLabel.numberOfLines = 0;
+        cell.selectionStyle = UITableViewCellSelectionStyleDefault;
     } else {
         cell.textLabel.font = [UIFont systemFontOfSize:15];
         cell.detailTextLabel.text = nil;
@@ -125,6 +157,23 @@
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if (indexPath.section == 3) {
+        if (indexPath.row < 0 || indexPath.row >= (NSInteger)self.prefsCandidates.count) return;
+        NSString *path = self.prefsCandidates[(NSUInteger)indexPath.row][@"source"] ?: @"";
+        BOOL confirmed = [TPDpkg isPrefsCandidateConfirmed:path forPackage:self.package];
+        [TPDpkg setPrefsCandidate:path confirmed:!confirmed forPackage:self.package];
+        TPPackage *package = self.package;
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            NSArray *found = [TPDpkg prefsFilesForPackage:package];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                self.foundPrefs = found;
+                [self.tableView reloadData];
+            });
+        });
+        [tableView reloadRowsAtIndexPaths:@[indexPath]
+                         withRowAnimation:UITableViewRowAnimationNone];
+        return;
+    }
     if (indexPath.section != 2) return;
     if (indexPath.row == 0) {
         [self backupThisPackage];
@@ -140,18 +189,24 @@
     TPPackage *package = self.package;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSArray<NSDictionary<NSString *, NSString *> *> *found = [TPDpkg prefsFilesForPackage:package];
+        NSArray<NSDictionary<NSString *, NSString *> *> *candidates = [TPDpkg prefsCandidatesForPackage:package];
         NSString *report = [TPDpkg lastPrefsSearchReport];
         dispatch_async(dispatch_get_main_queue(), ^{
             [hud dismiss];
             self.foundPrefs = found;
+            self.prefsCandidates = candidates;
             [self.tableView reloadData];
             NSString *message;
             if (found.count > 0) {
                 NSMutableArray<NSString *> *paths = [NSMutableArray array];
                 for (NSDictionary *f in found) [paths addObject:f[@"source"] ?: @""];
-                message = [NSString stringWithFormat:@"Thấy %lu file prefs:\n%@",
+                message = [NSString stringWithFormat:@"Thấy %lu file prefs đúng domain:\n%@%@",
                            (unsigned long)found.count,
-                           [paths componentsJoinedByString:@"\n"]];
+                           [paths componentsJoinedByString:@"\n"],
+                           candidates.count > 0
+                               ? [NSString stringWithFormat:@"\n\nCó %lu file ứng viên khớp mảnh tên ở mục cuối trang này — tick xác nhận nếu đúng của tweak này, app không tự kèm.",
+                                  (unsigned long)candidates.count]
+                               : @""];
             } else {
                 message = [NSString stringWithFormat:
                     @"Không thấy file prefs nào. Đã rà: %@.\nTweak này có thể chưa từng ghi setting xuống đĩa, hoặc lưu trong bộ nhớ của app đích.",

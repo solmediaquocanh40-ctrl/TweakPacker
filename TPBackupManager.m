@@ -7,6 +7,7 @@
 #import "TPCheck.h"
 #import "TPConvert.h"
 #import "TPHelperClient.h"
+#import "TPRepo.h"
 #include <sys/stat.h>
 
 @implementation TPBackupItem
@@ -44,6 +45,7 @@
     options.zipPassword = @"";
     options.includePrefs = YES;
     options.includeData = NO;
+    options.includeRepo = [TPRepo includeInBackupZip];
     return options;
 }
 @end
@@ -118,6 +120,8 @@
 + (NSString *)zipSessionAtPath:(NSString *)sessionDirectory
                       password:(NSString *)password
                          error:(NSString **)errorMessage {
+    // Kem danh sach repo Sileo vao dot backup truoc khi nen (cong tac Repo, mac dinh bat).
+    [TPRepo writeRepoFilesIntoDirectory:sessionDirectory];
     NSString *zipPath = [TPArchive zipSessionDirectory:sessionDirectory password:password error:errorMessage];
     if (zipPath) {
         [self recordHistoryAction:@"Nén zip đợt backup" packageID:@"" ok:YES detail:zipPath.lastPathComponent];
@@ -218,6 +222,10 @@
             TPLog(@"Da backup prefs %@ -> %@ (nhung vao .deb tai %@)", src, fileName, debEntryPath);
         }
     }
+    // Ung vien prefs khop manh ten: chi ghi vao manifest/bao cao de anh tick
+    // xac nhan o trang chi tiet — KHONG tu nhung vao .deb (loi gom nham 1.2.3).
+    NSArray<NSDictionary *> *prefsCandidates = options.includePrefs
+        ? [TPDpkg prefsCandidatesForPackage:package] : @[];
     NSMutableArray<NSDictionary *> *dataBackups = [NSMutableArray array];
     if (options.includeData) {
         if (progress) progress(@"Đang rà dữ liệu của tweak…", 0.2f);
@@ -337,6 +345,12 @@
                          (unsigned long)missingFiles.count,
                          [lines componentsJoinedByString:@"; "]];
     }
+    NSString *candidatesNote = prefsCandidates.count > 0
+        ? [NSString stringWithFormat:
+           @" · có %lu file prefs ứng viên khớp mảnh tên (chưa kèm, vào trang chi tiết tweak tick xác nhận nếu đúng của tweak này): %@",
+           (unsigned long)prefsCandidates.count,
+           [[prefsCandidates valueForKey:@"source"] componentsJoinedByString:@", "]]
+        : @"";
     NSString *prefsNote = nil;
     if (!prefsScanned) {
         prefsNote = @"không kèm prefs (theo tuỳ chọn)";
@@ -356,11 +370,12 @@
         integrityNote = [NSString stringWithFormat:@"Không đọc lại được .deb: %@",
                          readError.localizedDescription ?: @"lỗi không rõ"];
     } else if (integrityOK) {
-        integrityNote = [NSString stringWithFormat:@"Đủ %lu/%lu file · %@",
-                         (unsigned long)foundPaths.count, (unsigned long)expected.count, prefsNote];
+        integrityNote = [NSString stringWithFormat:@"Đủ %lu/%lu file · %@%@",
+                         (unsigned long)foundPaths.count, (unsigned long)expected.count,
+                         prefsNote, candidatesNote];
     } else {
-        integrityNote = [NSString stringWithFormat:@"%@ (danh sách gốc %lu file) · %@",
-                         missingDetail, (unsigned long)expected.count, prefsNote];
+        integrityNote = [NSString stringWithFormat:@"%@ (danh sách gốc %lu file) · %@%@",
+                         missingDetail, (unsigned long)expected.count, prefsNote, candidatesNote];
     }
 
     NSDate *now = [NSDate date];
@@ -406,6 +421,7 @@
         @"deb": debPath.lastPathComponent ?: @"",
         @"scheme": [TPSchemeUtil nameForScheme:scheme],
         @"prefs": [prefsBackups copy],
+        @"prefsCandidates": prefsCandidates ?: @[],
         @"data": [dataBackups copy],
         @"files": [fileList copy],
         @"missingFiles": [missingFiles copy],
@@ -419,7 +435,8 @@
         @"checkPercent": @(item.checkPercent),
         @"checkColor": @(item.checkColor),
         @"convertWarnings": convertWarnings ?: @[],
-        @"appVersion": @"1.2.3",
+        @"checkDeductions": check.deductions ?: @[],
+        @"appVersion": @"1.2.4",
     };
     NSString *manifestPath = [sessionDirectory stringByAppendingPathComponent:
                               [package.packageID stringByAppendingString:@".manifest.json"]];

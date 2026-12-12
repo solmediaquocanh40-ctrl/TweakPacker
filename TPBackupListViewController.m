@@ -81,7 +81,7 @@
         stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
     if (query.length == 0) return self.repos ?: @[];
     NSMutableArray<NSDictionary<NSString *, NSString *> *> *visible = [NSMutableArray array];
-    for (NSDictionary *repo in self.repos ?: @[]) {
+    for (NSDictionary<NSString *, NSString *> *repo in self.repos ?: @[]) {
         if ([repo[@"name"].lowercaseString containsString:query] ||
             [repo[@"url"].lowercaseString containsString:query]) {
             [visible addObject:repo];
@@ -616,30 +616,6 @@
         if (count <= 5) return (NSInteger)count;
         return self.repoExpanded ? (NSInteger)count + 1 : 6;
     }
-    if ([self repoMode]) {
-        NSArray<NSDictionary<NSString *, NSString *> *> *repos = [self visibleRepos];
-        NSUInteger count = repos.count;
-        if (count > 5 && indexPath.row == (self.repoExpanded ? (NSInteger)count : 5)) {
-            cell.textLabel.text = self.repoExpanded
-                ? @"Thu gọn danh sách ▲"
-                : [NSString stringWithFormat:@"Còn %lu repo nữa ở dưới — bấm để xổ xuống xem ▼",
-                   (unsigned long)(count - 5)];
-            cell.textLabel.textColor = [UIColor systemBlueColor];
-            cell.textLabel.textAlignment = NSTextAlignmentCenter;
-            cell.detailTextLabel.text = nil;
-            cell.accessoryView = nil;
-            return cell;
-        }
-        if (indexPath.row < 0 || indexPath.row >= (NSInteger)count) {
-            cell.textLabel.text = nil; cell.detailTextLabel.text = nil; cell.accessoryView = nil;
-            return cell;
-        }
-        NSDictionary *repo = repos[(NSUInteger)indexPath.row];
-        cell.textLabel.text = repo[@"name"];
-        cell.detailTextLabel.text = repo[@"url"];
-        cell.accessoryView = nil;
-        return cell;
-    }
     if ([self restoreMode]) {
         NSUInteger count = self.restoreEntries.count;
         if (count <= 5) return (NSInteger)count;
@@ -683,6 +659,30 @@
     cell.alpha = 1.0;
     cell.indentationLevel = 0;
 
+    if ([self repoMode]) {
+        NSArray<NSDictionary<NSString *, NSString *> *> *repos = [self visibleRepos];
+        NSUInteger count = repos.count;
+        if (count > 5 && indexPath.row == (self.repoExpanded ? (NSInteger)count : 5)) {
+            cell.textLabel.text = self.repoExpanded
+                ? @"Thu gọn danh sách ▲"
+                : [NSString stringWithFormat:@"Còn %lu repo nữa ở dưới — bấm để xổ xuống xem ▼",
+                   (unsigned long)(count - 5)];
+            cell.textLabel.textColor = [UIColor systemBlueColor];
+            cell.textLabel.textAlignment = NSTextAlignmentCenter;
+            cell.detailTextLabel.text = nil;
+            cell.accessoryView = nil;
+            return cell;
+        }
+        if (indexPath.row < 0 || indexPath.row >= (NSInteger)count) {
+            cell.textLabel.text = nil; cell.detailTextLabel.text = nil; cell.accessoryView = nil;
+            return cell;
+        }
+        NSDictionary *repo = repos[(NSUInteger)indexPath.row];
+        cell.textLabel.text = repo[@"name"];
+        cell.detailTextLabel.text = repo[@"url"];
+        cell.accessoryView = nil;
+        return cell;
+    }
     if ([self restoreMode]) {
         NSUInteger count = self.restoreEntries.count;
         if (count > 5 && indexPath.row == (self.restoreExpanded ? (NSInteger)count : 5)) {

@@ -297,15 +297,18 @@
             detail:scriptWarnings.count == 0 ? @"Không thấy mẫu nguy hiểm"
                                              : [NSString stringWithFormat:@"%lu điểm cần lưu ý",
                                                 (unsigned long)scriptWarnings.count]];
+    BOOL deductedSetuid = NO, deductedDaemon = NO;
     for (TPDebEntry *entry in reader.dataEntries) {
         NSString *neutral = [TPConvert neutralPathForDebPath:entry.path];
         if (entry.isFile && (entry.mode & 04000)) {
-            deduct(8, [NSString stringWithFormat:@"file setuid: %@", neutral]);
+            if (!deductedSetuid) { deductedSetuid = YES;
+            deduct(8, [NSString stringWithFormat:@"file setuid: %@", neutral]); }
             [warnings addObject:[NSString stringWithFormat:@"File setuid: %@", neutral]];
         }
         if ([neutral containsString:@"Library/LaunchDaemons/"] && entry.isFile) {
             [warnings addObject:[NSString stringWithFormat:@"Có daemon chạy nền: %@", neutral.lastPathComponent]];
-            deduct(4, [NSString stringWithFormat:@"có daemon chạy nền: %@", neutral.lastPathComponent]);
+            if (!deductedDaemon) { deductedDaemon = YES;
+            deduct(4, [NSString stringWithFormat:@"có daemon chạy nền: %@", neutral.lastPathComponent]); }
         }
         if (([neutral hasPrefix:@"System/"] || [neutral hasPrefix:@"usr/libexec/"]) && entry.isFile) {
             // usr/libexec hợp lệ cho helper; System/ thì đáng ngờ trên máy jailbreak.
@@ -340,19 +343,30 @@
     for (NSString *warning in convertWarnings) {
         if (![warnings containsObject:warning]) [warnings addObject:warning];
     }
+    // Tran theo nhom: 1.2.4 tru 15 diem/dylib duong dan cung, 4 dylib
+    // thanh -60, goi du 143/143 file ra 25% do. Moi nhom tru toi da mot
+    // lan, liet ke du ten file trong ly do.
+    NSMutableDictionary<NSString *, NSMutableArray<NSString *> *> *byCategory =
+        [NSMutableDictionary dictionary];
     for (NSString *warning in convertWarnings) {
+        NSString *category = @"khac";
         if ([warning containsString:@"thiếu lát arm64e"] ||
-            [warning containsString:@"chỉ có lát arm64e"]) {
-            // Thieu lat arm64e o dang dich = do, kem ten binary cu the.
-            critical = YES;
-            deduct(35, warning);
-        } else if ([warning containsString:@"đường dẫn cứng /var/jb"]) {
-            deduct(15, warning);
-        } else if ([warning containsString:@"còn tham chiếu /var/jb"]) {
-            deduct(15, warning);
-        } else {
-            deduct(10, warning);
-        }
+            [warning containsString:@"chỉ có lát arm64e"]) category = @"arm64e";
+        else if ([warning containsString:@"đường dẫn cứng /var/jb"]) category = @"hardcoded";
+        else if ([warning containsString:@"còn tham chiếu /var/jb"]) category = @"scriptpath";
+        else if ([warning containsString:@"plist nhị phân"]) category = @"binplist";
+        if (!byCategory[category]) byCategory[category] = [NSMutableArray array];
+        [byCategory[category] addObject:warning];
+    }
+    NSDictionary<NSString *, NSNumber *> *capByCategory = @{
+        @"arm64e": @35, @"hardcoded": @15, @"scriptpath": @15,
+        @"binplist": @10, @"khac": @10,
+    };
+    for (NSString *category in byCategory) {
+        NSArray<NSString *> *group = byCategory[category];
+        if ([category isEqualToString:@"arm64e"]) critical = YES;
+        deduct([capByCategory[category] integerValue],
+               [group componentsJoinedByString:@"; "]);
     }
     // Prefs nhung sai duong dan (nam duoi var/jb/var/mobile) la loi convert.
     for (NSString *neutral in neutralPaths) {
@@ -381,8 +395,11 @@
     if (missingDeps.count > 0) deduct(15, [NSString stringWithFormat:@"thiếu phụ thuộc trên máy đích: %@", [missingDeps componentsJoinedByString:@", "]]);
     NSString *conflicts = [reader controlField:@"Conflicts"];
     if (conflicts.length > 0) {
-        [warnings addObject:[NSString stringWithFormat:@"Gói khai xung đột với: %@", conflicts]];
-        deduct(5, [NSString stringWithFormat:@"gói khai xung đột với: %@", conflicts]);
+        // Chi canh bao, khong tru diem khi kiem tra ban backup cua chinh
+        // goi: xung dot chi thanh van de luc restore neu goi xung dot
+        // dang cai tren may dich.
+        [warnings addObject:[NSString stringWithFormat:
+            @"Gói khai xung đột với: %@ (chỉ cần lưu ý khi restore nếu gói đó đang cài)", conflicts]];
     }
 
     if (score < 0) score = 0;

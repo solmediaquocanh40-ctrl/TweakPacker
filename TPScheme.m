@@ -1,5 +1,7 @@
 #import "TPScheme.h"
 #import "TPDpkg.h"
+#import "TPLog.h"
+#include <unistd.h>
 
 @implementation TPSchemeUtil
 
@@ -13,19 +15,42 @@
 }
 
 + (TPScheme)deviceScheme {
-    NSString *prefix = [TPDpkg jbPrefix];
-    if (prefix.length == 0) return TPSchemeRootful;
-    // jbroot duong dan ngau nhien (khac /var/jb) = roothide (Relaxin).
-    if (![prefix isEqualToString:@"/var/jb"]) return TPSchemeRoothide;
-    NSArray<NSString *> *roothideMarks = @[
-        [prefix stringByAppendingString:@"/usr/lib/libroothide.dylib"],
-        [prefix stringByAppendingString:@"/.roothide"],
-        @"/.jbroot",
-    ];
-    for (NSString *mark in roothideMarks) {
-        if ([TPDpkg pathExistsAt:mark]) return TPSchemeRoothide;
-    }
-    return TPSchemeRootless;
+    static TPScheme cached = TPSchemeUnknown;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        NSString *prefix = [TPDpkg jbPrefix];
+        // Bang chung: dich cua symlink /var/jb (Dopamine: /var/jb ->
+        // /private/preboot/.../dopamine-XXX/procursus).
+        char target[1024];
+        ssize_t len = readlink("/var/jb", target, sizeof(target) - 1);
+        NSString *varJbTarget = nil;
+        if (len > 0) { target[len] = '\0'; varJbTarget = [NSString stringWithUTF8String:target]; }
+        BOOL varJbExists = [TPDpkg pathExistsAt:@"/var/jb/Library/dpkg/status"];
+        BOOL libroothide = [TPDpkg pathExistsAt:
+            [prefix stringByAppendingString:@"/usr/lib/libroothide.dylib"]] ||
+            [TPDpkg pathExistsAt:@"/.jbroot"];
+        BOOL jbrootRandom = [prefix containsString:@".jbroot-"];
+        BOOL dopamineMark = [prefix containsString:@"/dopamine-"] ||
+            [varJbTarget containsString:@"/dopamine-"];
+        if (prefix.length == 0) {
+            cached = TPSchemeRootful;
+        } else if (varJbExists && !libroothide) {
+            // Co /var/jb + dpkg status, khong dau hieu roothide = rootless
+            // (Dopamine ke ca khi jbroot canonical nam trong preboot).
+            cached = TPSchemeRootless;
+        } else if (jbrootRandom || libroothide) {
+            cached = TPSchemeRoothide;
+        } else if ([prefix isEqualToString:@"/var/jb"] || dopamineMark) {
+            cached = TPSchemeRootless;
+        } else {
+            cached = TPSchemeRoothide;
+        }
+        TPLog(@"Nhan dien dang may: %@ (jbPrefix '%@', /var/jb -> '%@', varJbStatus %d, libroothide %d, jbrootRandom %d, dopamine %d)",
+              [TPSchemeUtil nameForScheme:cached], prefix,
+              varJbTarget ?: @"(khong co)", varJbExists, libroothide,
+              jbrootRandom, dopamineMark);
+    });
+    return cached;
 }
 
 + (NSString *)architectureForScheme:(TPScheme)scheme {

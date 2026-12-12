@@ -1,10 +1,10 @@
-# TweakPacker 1.2.4
+# TweakPacker 1.2.5
 
 **Backup và khôi phục tweak đã cài — đóng trọn bộ .deb kèm luôn thông số, restore ngay trên máy.**
 
 Chào mọi người, mình là Quoc. TweakPacker là app mình viết cho chính mình trước, vì mình vọc tweak gần như mỗi ngày và gặp đi gặp lại mấy chuyện rất khó chịu: cài thử một tweak, chỉnh thông số tới lui cả buổi mới ưng, hôm sau gỡ ra thử cái khác, tới lúc muốn quay lại thì phải cài lại từ đầu rồi chỉnh lại từ đầu. Có tweak thì repo đóng cửa mất tiêu, file .deb ngày xưa không còn chỗ nào tải lại nữa. IAmLazy trên thị trường cũng làm được chuyện đóng gói lại, nhưng mình muốn một bản của riêng mình: chọn được từng tweak, backup luôn cả thông số đã chỉnh, và quan trọng nhất là khôi phục lại được ngay trong app chứ không phải lọ mọ chép file bằng Filza. Thế là có TweakPacker.
 
-## Có gì mới ở 1.2.4
+## Có gì mới ở 1.2.5
 - Prefs tự động kèm chỉ lấy đúng domain chính xác (package ID/bundle ID/defaults trong PreferenceBundle); file khớp mảnh tên thành ứng viên tick xác nhận ở trang chi tiết tweak, không gom nhầm prefs tweak khác/thùng rác nữa.
 - Chỉ mục prefs toàn máy dựng một lần cho cả đợt backup (cache 10 phút), không quét lại 60–90 giây cho từng tweak.
 - Kiểm tra .deb chấm theo dạng máy đích và trừ điểm từng khoản kèm lý do trong log/báo cáo.

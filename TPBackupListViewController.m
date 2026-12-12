@@ -55,6 +55,8 @@
 - (void)selectAllEntries;
 - (void)selectNoneEntries;
 - (void)restoreSelectedEntries;
+- (void)deleteAllBackupsTapped;
+- (void)deleteSelectedEntriesTapped;
 - (NSArray<TPBackupItem *> *)itemsForSection:(NSInteger)section;
 @end
 
@@ -535,7 +537,7 @@
     }
     self.tableView.tableHeaderView = header;
     if (restore) {
-        UIView *footer = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, 92)];
+        UIView *footer = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, 148)];
         UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
         NSUInteger selected = self.selectedEntryKeys.count;
         [button setTitle:selected > 0
@@ -551,7 +553,18 @@
         button.autoresizingMask = UIViewAutoresizingFlexibleWidth;
         [button addTarget:self action:@selector(restoreSelectedEntries) forControlEvents:UIControlEventTouchUpInside];
         [footer addSubview:button];
-        UILabel *note = [[UILabel alloc] initWithFrame:CGRectMake(16, 66, width - 32, 20)];
+        UIButton *deleteSelected = [UIButton buttonWithType:UIButtonTypeSystem];
+        [deleteSelected setTitle:selected > 0
+            ? [NSString stringWithFormat:@"Xoá %lu mục đã tick", (unsigned long)selected]
+            : @"Xoá các mục đã tick" forState:UIControlStateNormal];
+        deleteSelected.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+        [deleteSelected setTitleColor:[UIColor systemRedColor] forState:UIControlStateNormal];
+        deleteSelected.frame = CGRectMake(16, 66, width - 32, 36);
+        deleteSelected.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+        [deleteSelected addTarget:self action:@selector(deleteSelectedEntriesTapped)
+                 forControlEvents:UIControlEventTouchUpInside];
+        [footer addSubview:deleteSelected];
+        UILabel *note = [[UILabel alloc] initWithFrame:CGRectMake(16, 106, width - 32, 20)];
         note.text = [NSString stringWithFormat:@"Máy đích: %@ · file lệch dạng tự convert từng file · file gốc không bị sửa",
                      [TPSchemeUtil nameForScheme:[TPSchemeUtil deviceScheme]]];
         note.font = [UIFont systemFontOfSize:12];
@@ -560,8 +573,105 @@
         [footer addSubview:note];
         self.tableView.tableFooterView = footer;
     } else {
-        self.tableView.tableFooterView = nil;
+        UIView *footer = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, 72)];
+        UIButton *deleteAll = [UIButton buttonWithType:UIButtonTypeSystem];
+        [deleteAll setTitle:@"Xoá tất cả backup" forState:UIControlStateNormal];
+        deleteAll.titleLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
+        [deleteAll setTitleColor:[UIColor systemRedColor] forState:UIControlStateNormal];
+        deleteAll.frame = CGRectMake(16, 10, width - 32, 46);
+        deleteAll.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+        [deleteAll addTarget:self action:@selector(deleteAllBackupsTapped)
+            forControlEvents:UIControlEventTouchUpInside];
+        [footer addSubview:deleteAll];
+        self.tableView.tableFooterView = footer;
     }
+}
+
+- (void)deleteAllBackupsTapped {
+    NSDictionary *stats = [TPBackupManager backupStoreStats];
+    NSUInteger entries = [stats[@"entries"] unsignedIntegerValue];
+    if (entries == 0) {
+        UIAlertController *alert = [UIAlertController
+            alertControllerWithTitle:@"Kho đã trống"
+            message:@"Chưa có bản backup nào để xoá."
+            preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+        [self presentViewController:alert animated:YES completion:nil];
+        return;
+    }
+    NSString *message = [NSString stringWithFormat:
+        @"Xoá toàn bộ %lu đợt backup và %lu file nén/.deb lẻ (%@) trong kho?\n\n"
+        @"Chỉ xoá file backup trong thư mục kho. Không gỡ tweak khỏi máy, "
+        @"không xoá cache hay cài đặt của TweakPacker. Xoá xong không khôi phục được.",
+        (unsigned long)[stats[@"sessions"] unsignedIntegerValue],
+        (unsigned long)[stats[@"files"] unsignedIntegerValue],
+        TPSizeString([stats[@"bytes"] unsignedLongLongValue])];
+    UIAlertController *confirm = [UIAlertController
+        alertControllerWithTitle:@"Xoá tất cả backup" message:message
+        preferredStyle:UIAlertControllerStyleAlert];
+    [confirm addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
+    __weak typeof(self) weakSelf = self;
+    [confirm addAction:[UIAlertAction actionWithTitle:@"Xoá tất cả"
+        style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+        NSString *errorMessage = nil;
+        NSInteger deleted = [TPBackupManager deleteAllBackups:&errorMessage];
+        [weakSelf.selectedEntryKeys removeAllObjects];
+        [weakSelf reload];
+        UIAlertController *done = [UIAlertController
+            alertControllerWithTitle:deleted >= 0 ? @"Đã xoá xong" : @"Xoá chưa xong"
+            message:deleted >= 0
+                ? [NSString stringWithFormat:@"Đã xoá %ld mục backup. Kho trống, anh backup lại từ đầu được rồi.", (long)deleted]
+                : (errorMessage ?: @"Lỗi không rõ")
+            preferredStyle:UIAlertControllerStyleAlert];
+        [done addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+        [weakSelf presentViewController:done animated:YES completion:nil];
+    }]];
+    [self presentViewController:confirm animated:YES completion:nil];
+}
+
+- (void)deleteSelectedEntriesTapped {
+    NSMutableArray<NSString *> *paths = [NSMutableArray array];
+    NSMutableArray<NSString *> *names = [NSMutableArray array];
+    for (TPRestoreEntry *entry in self.allRestoreEntries) {
+        if ([self.selectedEntryKeys containsObject:entry.key] && entry.path.length > 0) {
+            [paths addObject:entry.path];
+            [names addObject:entry.name ?: entry.path.lastPathComponent];
+        }
+    }
+    if (paths.count == 0) {
+        UIAlertController *alert = [UIAlertController
+            alertControllerWithTitle:@"Chưa tick mục nào"
+            message:@"Tick ô vuông ở đầu hàng những mục muốn xoá, hoặc bấm Chọn tất cả."
+            preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+        [self presentViewController:alert animated:YES completion:nil];
+        return;
+    }
+    NSString *message = [NSString stringWithFormat:
+        @"Xoá %lu mục đã tick (%@)?\n\nChỉ xoá file backup trong kho, "
+        @"không gỡ tweak khỏi máy. Xoá xong không khôi phục được.",
+        (unsigned long)paths.count, [names componentsJoinedByString:@", "]];
+    UIAlertController *confirm = [UIAlertController
+        alertControllerWithTitle:@"Xoá các mục đã tick" message:message
+        preferredStyle:UIAlertControllerStyleAlert];
+    [confirm addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
+    __weak typeof(self) weakSelf = self;
+    [confirm addAction:[UIAlertAction actionWithTitle:@"Xoá"
+        style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+        NSString *errorMessage = nil;
+        NSInteger deleted = [TPBackupManager deleteBackupPaths:paths error:&errorMessage];
+        [weakSelf.selectedEntryKeys removeAllObjects];
+        [weakSelf reload];
+        if (deleted < 0) {
+            UIAlertController *alert = [UIAlertController
+                alertControllerWithTitle:@"Xoá chưa xong"
+                message:errorMessage ?: @"Lỗi không rõ"
+                preferredStyle:UIAlertControllerStyleAlert];
+            [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+            [weakSelf presentViewController:alert animated:YES completion:nil];
+        }
+    }]];
+    [self presentViewController:confirm animated:YES completion:nil];
 }
 
 - (void)selectAllEntries {

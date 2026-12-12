@@ -47,6 +47,15 @@
                 [candidates addObject:root];
             }
         }
+        // 1.2.5: uu tien /var/jb TRUOC. Tren Dopamine, bundlePath bi
+        // canonical hoa thanh /private/preboot/.../dopamine-XXX/procursus
+        // nen ung vien suy tu app thang truoc, prefix thanh duong dan
+        // preboot va deviceScheme ket luan nham Roothide. /var/jb ton tai
+        // + co dpkg status = rootless chac chan, lay lam prefix chuan.
+        if (lstat("/var/jb/Library/dpkg/status", &st) == 0) {
+            prefix = @"/var/jb";
+            return;
+        }
         [candidates addObject:@"/var/jb"];
         for (NSString *candidate in candidates) {
             NSString *status = [candidate stringByAppendingString:@"/Library/dpkg/status"];
@@ -441,6 +450,12 @@ static NSString *TPLastPrefsReport = @"";
 
 + (BOOL)isExcludedPrefsPath:(NSString *)path {
     NSString *lower = path.lowercaseString;
+    // File loc inject cua chinh tweak (TweakInject/MobileSubstrate
+    // DynamicLibraries) khong phai prefs — 1.2.4 liet ke LiquidGlaze*.plist
+    // trong usr/lib/TweakInject thanh ung vien prefs.
+    if ([lower containsString:@"/tweakinject/"] ||
+        [lower containsString:@"/mobilesubstrate/dynamiclibraries/"] ||
+        [lower containsString:@"/dynamiclibraries/"]) return YES;
     return [lower containsString:@"/trash/"] ||
            [lower containsString:@"/.trash/"] ||
            [lower containsString:@"/documents/tweakpacker/"] ||
@@ -650,13 +665,29 @@ static NSString *TPLastPrefsReport = @"";
     if (fragments.count == 0) return @[];
 
     NSMutableSet<NSString *> *installedReal = [NSMutableSet set];
+    NSMutableSet<NSString *> *installedSuffix = [NSMutableSet set];
     for (NSString *listed in package.listedPaths) {
         NSString *real = [self realPathForListedPath:listed];
         if (real) [installedReal addObject:real];
         [installedReal addObject:listed];
+        // So khop hau to trung tinh: listed /var/jb/usr/lib/... trong khi
+        // chi muc toan may ghi duong dan canonical preboot/.../procursus/...
+        // nen so truc tiep truot va file cua chinh goi bi liet ke ung vien.
+        [installedSuffix addObject:[self debPathForListedPath:listed]];
     }
+    NSString *jb = [self jbPrefix];
     for (NSString *path in [self prefsIndex]) {
         if (results.count >= 30) break;
+        NSString *suffix = path;
+        if (jb.length > 1 && [suffix hasPrefix:[jb stringByAppendingString:@"/"]])
+            suffix = [suffix substringFromIndex:jb.length + 1];
+        else if ([suffix hasPrefix:@"/var/jb/"]) suffix = [suffix substringFromIndex:8];
+        else if ([suffix hasPrefix:@"/"]) suffix = [suffix substringFromIndex:1];
+        // Duong dan canonical preboot: cat toi sau /procursus/
+        NSRange proc = [suffix rangeOfString:@"/procursus/"];
+        if (proc.location != NSNotFound)
+            suffix = [suffix substringFromIndex:proc.location + proc.length];
+        if ([installedSuffix containsObject:suffix]) continue;
         if ([seen containsObject:path] || [exactPaths containsObject:path]) continue;
         if ([installedReal containsObject:path]) continue;
         if ([self isExcludedPrefsPath:path]) continue;

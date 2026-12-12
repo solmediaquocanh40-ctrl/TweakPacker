@@ -26,6 +26,9 @@
 }
 
 + (NSString *)readTextFileAtPath:(NSString *)path {
+    // File nguon tuy chon khong ton tai thi im lang, khong goi helper
+    // (1.2.5 spam log loi listdir/copy cho /etc/apt/... khong co).
+    if (![TPDpkg pathExistsAt:path]) return nil;
     NSString *text = [NSString stringWithContentsOfFile:path
                                                encoding:NSUTF8StringEncoding error:nil];
     if (text) return text;
@@ -52,6 +55,13 @@
     NSString *clean = [(url ?: @"") stringByTrimmingCharactersInSet:
                        [NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (![clean hasPrefix:@"https://"] && ![clean hasPrefix:@"http://"]) return;
+    NSURL *parsedURL = [NSURL URLWithString:clean];
+    NSString *host = parsedURL.host.lowercaseString ?: @"";
+    if (host.length == 0 || (![host containsString:@"."] &&
+        ![host isEqualToString:@"localhost"])) return;
+    NSString *urlPath = parsedURL.path.lowercaseString ?: @"";
+    if ([urlPath hasSuffix:@".deb"] || [urlPath hasSuffix:@"/packages"] ||
+        [urlPath hasSuffix:@"/packages.gz"] || [urlPath hasSuffix:@"/release"]) return;
     NSString *key = [self normalizedURL:clean];
     if ([seen containsObject:key]) return;
     [seen addObject:key];
@@ -72,7 +82,8 @@
                                       [NSCharacterSet whitespaceCharacterSet]];
         NSMutableArray<NSString *> *clean = [NSMutableArray array];
         for (NSString *part in parts) if (part.length > 0) [clean addObject:part];
-        if (clean.count < 2 || ![clean[0] isEqualToString:@"deb"]) continue;
+        if (clean.count < 3 ||
+            (![clean[0] isEqualToString:@"deb"] && ![clean[0] isEqualToString:@"deb-src"])) continue;
         NSUInteger urlIndex = 1;
         if ([clean[1] hasPrefix:@"["]) {
             // deb [arch=...] https://... suite
@@ -90,6 +101,7 @@
     // moi khoi co URIs: https://... va co the co Name:.
     for (NSString *block in [text componentsSeparatedByString:@"\n\n"]) {
         NSString *name = nil;
+        BOOL typesOK = NO;
         NSMutableArray<NSString *> *urls = [NSMutableArray array];
         for (NSString *line in [block componentsSeparatedByString:@"\n"]) {
             NSString *trimmed = [line stringByTrimmingCharactersInSet:
@@ -101,11 +113,15 @@
                                         [NSCharacterSet whitespaceCharacterSet]]) {
                     if (part.length > 0) [urls addObject:part];
                 }
+            } else if ([trimmed hasPrefix:@"Types:"]) {
+                NSString *types = [trimmed substringFromIndex:6].lowercaseString;
+                if ([types containsString:@"deb"]) typesOK = YES;
             } else if ([trimmed hasPrefix:@"Name:"]) {
                 name = [[trimmed substringFromIndex:5] stringByTrimmingCharactersInSet:
                         [NSCharacterSet whitespaceCharacterSet]];
             }
         }
+        if (!typesOK) continue; // stanza khong khai Types: deb -> khong phai nguon
         for (NSString *url in urls) {
             [self addRepoName:name url:url into:repos seen:seen];
         }
@@ -119,28 +135,55 @@
     NSMutableArray<NSString *> *dirs = [NSMutableArray array];
     [dirs addObject:[prefix stringByAppendingString:@"/etc/apt/sources.list.d"]];
     if (prefix.length > 0) [dirs addObject:@"/etc/apt/sources.list.d"];
+    NSUInteger filesRead = 0;
     for (NSString *dir in dirs) {
-        for (NSString *file in [TPDpkg listDirectoryAtPath:dir]) {
+        if (![TPDpkg pathExistsAt:dir]) continue; // tuy chon, im lang
+        for (NSString *file in [[NSFileManager defaultManager]
+                                 contentsOfDirectoryAtPath:dir error:nil] ?: @[]) {
             NSString *lower = file.lowercaseString;
             if (![lower hasSuffix:@".list"] && ![lower hasSuffix:@".sources"]) continue;
             NSString *text = [self readTextFileAtPath:
                               [dir stringByAppendingPathComponent:file]];
             if (text.length == 0) continue;
+            filesRead++;
+            NSUInteger before = repos.count;
             if ([lower hasSuffix:@".sources"]) {
                 [self parseSourcesText:text into:repos seen:seen];
             } else {
                 [self parseListText:text into:repos seen:seen];
             }
+            TPLog(@"Repo: doc %@ -> +%lu repo (tong %lu)", file,
+                  (unsigned long)(repos.count - before), (unsigned long)repos.count);
         }
     }
-    NSString *single = [self readTextFileAtPath:
-                        [prefix stringByAppendingString:@"/etc/apt/sources.list"]];
-    if (single.length > 0) [self parseListText:single into:repos seen:seen];
+    NSString *singlePath = [prefix stringByAppendingString:@"/etc/apt/sources.list"];
+    if ([TPDpkg pathExistsAt:singlePath]) {
+        NSString *single = [self readTextFileAtPath:singlePath];
+        if (single.length > 0) {
+            filesRead++;
+            NSUInteger before = repos.count;
+            [self parseListText:single into:repos seen:seen];
+            TPLog(@"Repo: doc sources.list -> +%lu repo (tong %lu)",
+                  (unsigned long)(repos.count - before), (unsigned long)repos.count);
+        }
+    }
+    // Tran an toan: 1.2.5 dem ra 257 repo ao. Qua 100 la doc nham du lieu
+    // khac — bao thang, khong kem danh sach sai vao zip backup.
+    if (repos.count > 100) {
+        TPLog(@"Repo: doc duoc %lu repo tu %lu file nguon — vuot tran 100, coi la doc nham, khong dung danh sach nay",
+              (unsigned long)repos.count, (unsigned long)filesRead);
+        return @[];
+    }
     [repos sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
         return [a[@"name"] localizedCaseInsensitiveCompare:b[@"name"]];
     }];
-    TPLog(@"Repo Sileo tren may: %lu repo (jbroot '%@')",
-          (unsigned long)repos.count, prefix);
+    if (repos.count == 0) {
+        TPLog(@"Repo: khong tim thay file nguon Sileo nao doc duoc (jbroot '%@', %lu file da doc) — khong kem repo vao zip",
+              prefix, (unsigned long)filesRead);
+    } else {
+        TPLog(@"Repo Sileo tren may: %lu repo tu %lu file nguon (jbroot '%@')",
+              (unsigned long)repos.count, (unsigned long)filesRead, prefix);
+    }
     return [repos copy];
 }
 
@@ -159,7 +202,7 @@
 + (NSData *)jsonDataForRepos:(NSArray<NSDictionary<NSString *, NSString *> *> *)repos {
     NSDictionary *payload = @{
         @"app": @"TweakPacker",
-        @"appVersion": @"1.2.4",
+        @"appVersion": @"1.2.5",
         @"date": @([[NSDate date] timeIntervalSince1970]),
         @"repos": repos ?: @[],
     };
@@ -185,7 +228,7 @@
             writeToFile:[staging stringByAppendingPathComponent:@"repos.txt"]
              atomically:YES encoding:NSUTF8StringEncoding error:nil];
         NSDictionary *manifest = @{
-            @"app": @"TweakPacker", @"appVersion": @"1.2.4",
+            @"app": @"TweakPacker", @"appVersion": @"1.2.5",
             @"kind": @"sileo-repos", @"count": @(repos.count),
             @"date": @([[NSDate date] timeIntervalSince1970]),
         };

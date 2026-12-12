@@ -91,6 +91,14 @@
 // Quét toàn bộ kho, mới nhất xếp trước. Gồm cả bản lẻ .deb của 1.0.0 (legacy).
 + (NSArray<TPBackupItem *> *)allItems;
 + (BOOL)deleteItem:(TPBackupItem *)item error:(NSString **)errorMessage;
+// Thong ke kho de xac nhan truoc khi xoa het: {sessions, files, bytes}
++ (NSDictionary *)backupStoreStats;
+// Xoa TOAN BO file backup trong thu muc kho (dot thu muc, zip/tar, .deb le).
+// Chi xoa file backup trong kho; khong go tweak, khong xoa cache/cai dat,
+// giu history.json va file khac. Tra so muc da xoa, -1 neu loi.
++ (NSInteger)deleteAllBackups:(NSString **)errorMessage;
+// Xoa cac duong dan backup cu the (muc da tick o Kho restore), chi trong kho.
++ (NSInteger)deleteBackupPaths:(NSArray<NSString *> *)paths error:(NSString **)errorMessage;
 + (unsigned long long)totalSizeOfItems:(NSArray<TPBackupItem *> *)items;
 
 // Nhật ký hoạt động trong app.

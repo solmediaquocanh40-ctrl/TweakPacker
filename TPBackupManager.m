@@ -445,7 +445,7 @@
         @"checkColor": @(item.checkColor),
         @"convertWarnings": convertWarnings ?: @[],
         @"checkDeductions": check.deductions ?: @[],
-        @"appVersion": @"1.2.4",
+        @"appVersion": @"1.2.5",
     };
     NSString *manifestPath = [sessionDirectory stringByAppendingPathComponent:
                               [package.packageID stringByAppendingString:@".manifest.json"]];
@@ -667,6 +667,93 @@
     [self recordHistoryAction:@"Xoá backup" packageID:item.packageID ok:YES detail:item.version];
     TPLog(@"Da xoa ban backup %@ %@", item.packageID, item.version);
     return YES;
+}
+
++ (NSArray<NSString *> *)backupStoreEntries {
+    NSString *root = [self backupRoot];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSMutableArray<NSString *> *entries = [NSMutableArray array];
+    for (NSString *child in [fm contentsOfDirectoryAtPath:root error:nil] ?: @[]) {
+        NSString *full = [root stringByAppendingPathComponent:child];
+        BOOL isDir = NO;
+        if (![fm fileExistsAtPath:full isDirectory:&isDir]) continue;
+        NSString *lower = child.lowercaseString;
+        if (isDir) {
+            // Thu muc dot backup: co manifest.json ben trong hoac ten Backup-*
+            BOOL hasManifest = NO;
+            for (NSString *inner in [fm contentsOfDirectoryAtPath:full error:nil] ?: @[]) {
+                if ([inner hasSuffix:@".manifest.json"]) { hasManifest = YES; break; }
+            }
+            if (hasManifest || [child hasPrefix:@"Backup-"]) [entries addObject:full];
+        } else if ([lower hasSuffix:@".zip"] || [lower hasSuffix:@".tar.gz"] ||
+                   [lower hasSuffix:@".tgz"] || [lower hasSuffix:@".tar"] ||
+                   [lower hasSuffix:@".deb"]) {
+            [entries addObject:full];
+        }
+    }
+    return [entries copy];
+}
+
++ (unsigned long long)sizeOfPath:(NSString *)path {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    BOOL isDir = NO;
+    if (![fm fileExistsAtPath:path isDirectory:&isDir]) return 0;
+    if (!isDir) return [fm attributesOfItemAtPath:path error:nil][NSFileSize] ?
+        [[fm attributesOfItemAtPath:path error:nil][NSFileSize] unsignedLongLongValue] : 0;
+    unsigned long long total = 0;
+    NSDirectoryEnumerator *enumerator = [fm enumeratorAtPath:path];
+    NSString *relative = nil;
+    while ((relative = [enumerator nextObject]) != nil) {
+        NSString *full = [path stringByAppendingPathComponent:relative];
+        NSDictionary *attrs = [fm attributesOfItemAtPath:full error:nil];
+        if ([attrs[NSFileType] isEqualToString:NSFileTypeRegular])
+            total += [attrs[NSFileSize] unsignedLongLongValue];
+    }
+    return total;
+}
+
++ (NSDictionary *)backupStoreStats {
+    NSArray<NSString *> *entries = [self backupStoreEntries];
+    NSUInteger sessions = 0;
+    unsigned long long bytes = 0;
+    NSFileManager *fm = [NSFileManager defaultManager];
+    for (NSString *path in entries) {
+        BOOL isDir = NO;
+        [fm fileExistsAtPath:path isDirectory:&isDir];
+        if (isDir) sessions++;
+        bytes += [self sizeOfPath:path];
+    }
+    return @{ @"sessions": @(sessions), @"files": @(entries.count - sessions),
+              @"entries": @(entries.count), @"bytes": @(bytes) };
+}
+
++ (NSInteger)deleteBackupPaths:(NSArray<NSString *> *)paths error:(NSString **)errorMessage {
+    NSString *root = [[self backupRoot] stringByStandardizingPath];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSInteger deleted = 0;
+    for (NSString *path in paths) {
+        NSString *standard = [path stringByStandardizingPath];
+        // Chi xoa trong thu muc kho, khong bao gio ra ngoai.
+        if (![standard hasPrefix:[root stringByAppendingString:@"/"]]) {
+            TPLog(@"Bo qua xoa ngoai kho: %@", standard);
+            continue;
+        }
+        NSError *error = nil;
+        if ([fm fileExistsAtPath:standard] &&
+            ![fm removeItemAtPath:standard error:&error]) {
+            if (errorMessage) *errorMessage = error.localizedDescription;
+            return -1;
+        }
+        deleted++;
+        TPLog(@"Da xoa backup: %@", standard.lastPathComponent);
+    }
+    [self recordHistoryAction:@"Xoá backup hàng loạt" packageID:@"" ok:YES
+                       detail:[NSString stringWithFormat:@"%ld mục", (long)deleted]];
+    return deleted;
+}
+
++ (NSInteger)deleteAllBackups:(NSString **)errorMessage {
+    return [self deleteBackupPaths:[self backupStoreEntries] error:errorMessage];
 }
 
 + (unsigned long long)totalSizeOfItems:(NSArray<TPBackupItem *> *)items {

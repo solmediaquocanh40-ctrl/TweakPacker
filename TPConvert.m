@@ -139,12 +139,19 @@
             }
         }
     }
-    // Phu thuoc dac thu mot dang may: canh bao neu dich khac.
+    // Phu thuoc dac thu mot dang may: CHI canh bao khi that su convert
+    // sang dang khac (Depends bi viet lai). Goi native dung dang dich
+    // (vd Axon rootless khai mobilesubstrate, Sileo tu xu ly) khong canh bao.
+    NSMutableArray<NSString *> *pkgPaths = [NSMutableArray array];
+    for (TPDebEntry *entry in reader.dataEntries) [pkgPaths addObject:entry.path];
+    TPScheme pkgScheme = [TPSchemeUtil schemeForArchitecture:
+        [reader controlField:@"Architecture"] paths:pkgPaths];
+    BOOL converting = (pkgScheme != TPSchemeUnknown && pkgScheme != scheme);
     NSString *depends = [[reader controlField:@"Depends"] lowercaseString] ?: @"";
-    if (scheme == TPSchemeRootful && [depends containsString:@"ellekit"]) {
+    if (converting && scheme == TPSchemeRootful && [depends containsString:@"ellekit"]) {
         [warnings addObject:@"Depends khai ellekit — đã đổi sang mobilesubstrate cho Rootful, kiểm tra tweak có chạy với Substrate không."];
     }
-    if (scheme != TPSchemeRootful && [depends containsString:@"mobilesubstrate"]) {
+    if (converting && scheme != TPSchemeRootful && [depends containsString:@"mobilesubstrate"]) {
         [warnings addObject:[NSString stringWithFormat:
             @"Depends khai mobilesubstrate — đã đổi sang ellekit cho %@, kiểm tra tweak có chạy với ElleKit không.",
             [TPSchemeUtil nameForScheme:scheme]]];

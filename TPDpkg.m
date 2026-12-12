@@ -438,12 +438,6 @@ static NSString *TPLastPrefsReport = @"";
     return [dirs copy];
 }
 
-static NSUInteger TPLongestCommonPrefixLength(NSString *a, NSString *b) {
-    NSUInteger n = MIN(a.length, b.length);
-    NSUInteger i = 0;
-    while (i < n && [a characterAtIndex:i] == [b characterAtIndex:i]) i++;
-    return i;
-}
 
 + (BOOL)isExcludedPrefsPath:(NSString *)path {
     NSString *lower = path.lowercaseString;

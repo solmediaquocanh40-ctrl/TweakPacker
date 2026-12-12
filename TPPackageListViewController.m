@@ -36,7 +36,7 @@
 - (void)updateSelectionUI;
 - (void)clearSelection;
 - (void)toggleSelectVisible;
-- (void)showBackupResultWithItems:(NSArray<TPBackupItem *> *)items failures:(NSArray<NSString *> *)failures sessionName:(NSString *)sessionName;
+- (void)showBackupResultWithItems:(NSArray<TPBackupItem *> *)items failures:(NSArray<NSString *> *)failures sessionName:(NSString *)sessionName sessionPath:(NSString *)sessionPath;
 - (void)backupSelected;
 - (void)backupAllTweaks;
 - (void)exportReport;

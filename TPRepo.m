@@ -167,13 +167,9 @@
                   (unsigned long)(repos.count - before), (unsigned long)repos.count);
         }
     }
-    // Tran an toan: 1.2.5 dem ra 257 repo ao. Qua 100 la doc nham du lieu
-    // khac — bao thang, khong kem danh sach sai vao zip backup.
-    if (repos.count > 100) {
-        TPLog(@"Repo: doc duoc %lu repo tu %lu file nguon — vuot tran 100, coi la doc nham, khong dung danh sach nay",
-              (unsigned long)repos.count, (unsigned long)filesRead);
-        return @[];
-    }
+    // 1.2.6: bo tran 100 repo. Anh xac nhan may that co khoang 257 repo
+    // Sileo. Van kiem tra dinh dang nghiem ngat tung dong/stanza o tren,
+    // chi bo gioi han so luong. Log tung file + tong de doi chieu.
     [repos sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
         return [a[@"name"] localizedCaseInsensitiveCompare:b[@"name"]];
     }];
@@ -202,7 +198,7 @@
 + (NSData *)jsonDataForRepos:(NSArray<NSDictionary<NSString *, NSString *> *> *)repos {
     NSDictionary *payload = @{
         @"app": @"TweakPacker",
-        @"appVersion": @"1.2.5",
+        @"appVersion": @"1.2.6",
         @"date": @([[NSDate date] timeIntervalSince1970]),
         @"repos": repos ?: @[],
     };
@@ -228,7 +224,7 @@
             writeToFile:[staging stringByAppendingPathComponent:@"repos.txt"]
              atomically:YES encoding:NSUTF8StringEncoding error:nil];
         NSDictionary *manifest = @{
-            @"app": @"TweakPacker", @"appVersion": @"1.2.5",
+            @"app": @"TweakPacker", @"appVersion": @"1.2.6",
             @"kind": @"sileo-repos", @"count": @(repos.count),
             @"date": @([[NSDate date] timeIntervalSince1970]),
         };

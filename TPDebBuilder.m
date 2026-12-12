@@ -393,6 +393,7 @@ static void TPArAppendMember(NSMutableData *archive, NSString *name, NSData *con
                 BOOL modified = NO;
                 content = [TPConvert patchMachOData:content
                                            fileName:debPath.lastPathComponent
+                                         binaryPath:debPath
                                          fromScheme:[TPSchemeUtil deviceScheme]
                                            toScheme:scheme
                                            modified:&modified

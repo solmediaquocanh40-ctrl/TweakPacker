@@ -95,7 +95,7 @@
     } else {
         if (indexPath.row == 0) {
             cell.textLabel.text = @"Phiên bản TweakPacker";
-            cell.detailTextLabel.text = @"1.2.6";
+            cell.detailTextLabel.text = @"1.2.7";
             cell.selectionStyle = UITableViewCellSelectionStyleNone;
         } else if (indexPath.row == 1) {
             cell.textLabel.text = @"Dạng máy hiện tại";
@@ -201,10 +201,7 @@
         [self presentViewController:alert animated:YES completion:nil];
         return;
     }
-    UIActivityViewController *share = [[UIActivityViewController alloc] initWithActivityItems:@[[NSURL fileURLWithPath:path]] applicationActivities:nil];
-    share.popoverPresentationController.sourceView = self.view;
-    share.popoverPresentationController.sourceRect = CGRectMake(self.view.bounds.size.width / 2.0, self.view.bounds.size.height / 2.0, 1, 1);
-    [self presentViewController:share animated:YES completion:nil];
+    TPShareSingleFile(self, path);
 }
 
 @end

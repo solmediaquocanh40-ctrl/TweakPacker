@@ -12,6 +12,9 @@
 @property (nonatomic, copy) NSArray<TPBackupItem *> *khoItems;
 @property (nonatomic, assign) BOOL searchCancel;
 @property (nonatomic, strong) TPBackupItem *currentItem;
+@property (nonatomic, copy) NSString *currentDebPath;
+// 0 = Giữ theo gói, 1 = Rootless, 2 = Roothide, 3 = Rootful.
+@property (nonatomic, assign) NSInteger selectedTargetIndex;
 @property (nonatomic, copy) NSDictionary *pendingMissing;
 @property (nonatomic, strong) NSMutableSet<NSNumber *> *expandedSections; // file thiếu đang chờ chọn thay thế
 - (void)pickFileTapped;
@@ -22,6 +25,10 @@
 - (NSArray<NSDictionary *> *)extraAndMismatched;
 - (void)openPathForMissing:(NSDictionary *)missing;
 - (void)searchMissing:(NSDictionary *)missing;
+- (TPScheme)targetSchemeForSelection;
+- (void)targetSelectionChanged:(UISegmentedControl *)sender;
+- (void)saveCheckSession;
+- (void)runCheckDebAtPath:(NSString *)path item:(TPBackupItem *)item resetUI:(BOOL)resetUI;
 @end
 
 @implementation TPCheckViewController
@@ -63,7 +70,9 @@
         for (TPBackupItem *item in [TPBackupManager allItems]) {
             if ([item.packageID isEqualToString:saved[@"packageID"]]) { match = item; break; }
         }
-        [self checkDebAtPath:debPath item:match];
+        NSInteger savedTarget = [saved[@"targetIndex"] integerValue];
+        self.selectedTargetIndex = (savedTarget >= 0 && savedTarget <= 3) ? savedTarget : 0;
+        [self runCheckDebAtPath:debPath item:match resetUI:YES];
     }
 }
 
@@ -79,22 +88,61 @@
     [self checkDebAtPath:item.debPath item:item];
 }
 
-- (void)checkDebAtPath:(NSString *)path item:(TPBackupItem *)item {
-    self.currentItem = item;
-    NSDictionary *saved = @{ @"debPath": path ?: @"",
-                             @"packageID": item.packageID ?: @"" };
+- (TPScheme)targetSchemeForSelection {
+    switch (self.selectedTargetIndex) {
+        case 1: return TPSchemeRootless;
+        case 2: return TPSchemeRoothide;
+        case 3: return TPSchemeRootful;
+        default: return TPSchemeUnknown; // Giữ theo gói
+    }
+}
+
+- (void)saveCheckSession {
+    NSDictionary *saved = @{ @"debPath": self.currentDebPath ?: @"",
+                             @"packageID": self.currentItem.packageID ?: @"",
+                             @"targetIndex": @(self.selectedTargetIndex) };
     NSData *data = [NSJSONSerialization dataWithJSONObject:saved options:0 error:nil];
     [data writeToFile:[[TPBackupManager backupRoot]
                        stringByAppendingPathComponent:@"check-session.json"] atomically:YES];
+}
+
+- (void)checkDebAtPath:(NSString *)path item:(TPBackupItem *)item {
+    // File mới: dạng đích mặc định giữ theo chính gói.
+    self.selectedTargetIndex = 0;
+    [self runCheckDebAtPath:path item:item resetUI:YES];
+}
+
+- (void)runCheckDebAtPath:(NSString *)path item:(TPBackupItem *)item resetUI:(BOOL)resetUI {
+    self.currentItem = item;
+    self.currentDebPath = path;
+    [self saveCheckSession];
+    TPScheme targetScheme = [self targetSchemeForSelection];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        TPCheckResult *result = [TPCheck checkDebAtPath:path item:item];
+        TPCheckResult *result = [TPCheck checkDebAtPath:path item:item
+                                           targetScheme:targetScheme];
         dispatch_async(dispatch_get_main_queue(), ^{
             self.result = result;
-            [self.expandedSections removeAllObjects];
-            [self.tableView reloadData];
-            [self.tableView setContentOffset:CGPointZero animated:YES];
+            if (resetUI) {
+                [self.expandedSections removeAllObjects];
+                [self.tableView reloadData];
+                [self.tableView setContentOffset:CGPointZero animated:YES];
+            } else {
+                [self.tableView reloadData];
+            }
         });
     });
+}
+
+- (void)targetSelectionChanged:(UISegmentedControl *)sender {
+    self.selectedTargetIndex = sender.selectedSegmentIndex;
+    TPLog(@"Kiem tra: doi dang dich sang %@",
+          self.selectedTargetIndex == 0 ? @"Giu theo goi"
+          : [TPSchemeUtil nameForScheme:[self targetSchemeForSelection]]);
+    if (self.currentDebPath.length > 0) {
+        [self runCheckDebAtPath:self.currentDebPath item:self.currentItem resetUI:NO];
+    } else {
+        [self saveCheckSession];
+    }
 }
 
 - (void)helpTapped {
@@ -104,7 +152,9 @@
                                  @"● Vàng: cài được nhưng có thiếu/cảnh báo nhẹ.\n"
                                  @"● Đỏ: nguy hiểm/thiếu file lõi/sai dạng — không nên cài, app sẽ dừng hỏi.\n\n"
                                  @"Nhãn xanh lá cuối hàng: Rootless / Roothide / Rootful là dạng máy của file. "
-                                 @"File lệch dạng sẽ được convert từng file khi restore."
+                                 @"File lệch dạng sẽ được convert từng file khi restore.\n\n"
+                                 @"Bộ chọn 'Dạng máy đích để chấm': mặc định Giữ theo gói (không trừ điểm lệch dạng); "
+                                 @"chọn Rootless/Roothide/Rootful để chấm như khi cài lên máy dạng đó."
                   preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"Đã hiểu" style:UIAlertActionStyleDefault handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
@@ -166,14 +216,16 @@
     NSString *fileName = [NSString stringWithFormat:@"KiemTra-%@-%@.txt",
                           self.result.packageID, self.result.version];
     NSString *path = [[TPBackupManager backupRoot] stringByAppendingPathComponent:fileName];
-    [[self.result reportText] writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
-    UIActivityViewController *share = [[UIActivityViewController alloc]
-                                       initWithActivityItems:@[[NSURL fileURLWithPath:path]]
-                                       applicationActivities:nil];
-    share.popoverPresentationController.sourceView = self.view;
-    share.popoverPresentationController.sourceRect = CGRectMake(self.view.bounds.size.width / 2.0,
-                                                                self.view.bounds.size.height / 2.0, 1, 1);
-    TPPresentDelayed(self, share);
+    NSError *writeError = nil;
+    if (![[self.result reportText] writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:&writeError]) {
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Xuất báo cáo thất bại"
+            message:[NSString stringWithFormat:@"Không ghi được %@\n%@", path, writeError.localizedDescription ?: @"lỗi không rõ"]
+            preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+        TPPresentDelayed(self, alert);
+        return;
+    }
+    TPShareSingleFile(self, path);
 }
 
 - (NSArray<NSDictionary *> *)extraAndMismatched {
@@ -227,6 +279,8 @@
         if (ok) {
             weakSelf.result = nil;
             weakSelf.currentItem = nil;
+            weakSelf.currentDebPath = nil;
+            weakSelf.selectedTargetIndex = 0;
             [weakSelf.expandedSections removeAllObjects];
             [[NSFileManager defaultManager] removeItemAtPath:
                 [[TPBackupManager backupRoot]
@@ -384,7 +438,7 @@
                       preferredStyle:UIAlertControllerStyleAlert];
         [done addAction:[UIAlertAction actionWithTitle:ok ? @"Kiểm tra lại" : @"OK"
                                                   style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-            if (ok) [self checkDebAtPath:self.result.debPath item:self.currentItem];
+            if (ok) [self runCheckDebAtPath:self.result.debPath item:self.currentItem resetUI:NO];
         }]];
         [self presentViewController:done animated:YES completion:nil];
     }]];
@@ -422,7 +476,7 @@
         return [self.expandedSections containsObject:@(0)] ? (NSInteger)count + 1 : 6;
     }
     switch (section) {
-        case 0: return 1;
+        case 0: return 2; // kết quả + chọn dạng máy đích
         case 1: return [self collapsedRowCount:self.result.checklist.count section:1];
         case 2: return [self collapsedRowCount:self.result.missingFiles.count section:2];
         case 3: return [self collapsedRowCount:[self extraAndMismatched].count section:3];
@@ -468,7 +522,7 @@
     cell.textLabel.numberOfLines = 0;
     cell.detailTextLabel.numberOfLines = 0;
     for (UIView *subview in [cell.contentView.subviews copy]) {
-        if (subview.tag == 777) [subview removeFromSuperview];
+        if (subview.tag == 777 || subview.tag == 778) [subview removeFromSuperview];
     }
     NSUInteger sectionCount = [self detailCountForSection:indexPath.section];
     if ([self isExpandFooterRow:indexPath count:sectionCount]) {
@@ -501,13 +555,41 @@
         cell.accessoryView = [TPSchemeUtil accessoryViewForScheme:item.scheme trailingSymbol:@"›"];
         return cell;
     }
+    if (indexPath.section == 0 && indexPath.row == 1) {
+        cell.textLabel.text = @"Dạng máy đích để chấm:";
+        cell.textLabel.font = [UIFont systemFontOfSize:14];
+        cell.detailTextLabel.text = nil;
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        UISegmentedControl *selector = [[UISegmentedControl alloc]
+            initWithItems:@[@"Giữ theo gói", @"Rootless", @"Roothide", @"Rootful"]];
+        selector.tag = 778;
+        selector.selectedSegmentIndex = self.selectedTargetIndex;
+        [selector setTitleTextAttributes:@{ NSFontAttributeName: [UIFont systemFontOfSize:12] }
+                                forState:UIControlStateNormal];
+        [selector addTarget:self action:@selector(targetSelectionChanged:)
+           forControlEvents:UIControlEventValueChanged];
+        selector.translatesAutoresizingMaskIntoConstraints = NO;
+        [cell.contentView addSubview:selector];
+        [NSLayoutConstraint activateConstraints:@[
+            [selector.leadingAnchor constraintEqualToAnchor:cell.contentView.leadingAnchor constant:16],
+            [selector.trailingAnchor constraintEqualToAnchor:cell.contentView.trailingAnchor constant:-16],
+            [selector.bottomAnchor constraintEqualToAnchor:cell.contentView.bottomAnchor constant:-10],
+            [selector.heightAnchor constraintEqualToConstant:32],
+        ]];
+        return cell;
+    }
     if (indexPath.section == 0) {
+        cell.selectionStyle = UITableViewCellSelectionStyleDefault;
         cell.textLabel.text = [NSString stringWithFormat:@"%@ %@ — %ld%%",
                                self.result.displayName, self.result.version, (long)self.result.percent];
         cell.textLabel.font = [UIFont boldSystemFontOfSize:17];
+        NSString *targetLabel = self.selectedTargetIndex == 0
+            ? [NSString stringWithFormat:@"Giữ theo gói (%@)",
+               [TPSchemeUtil nameForScheme:self.result.targetScheme]]
+            : [TPSchemeUtil nameForScheme:self.result.targetScheme];
         cell.detailTextLabel.text = [NSString stringWithFormat:
-            @"%@\nThiếu %lu · thừa %lu · lệch %lu · cảnh báo %lu\n%@",
-            [self.result colorName],
+            @"%@\nDạng đích chấm theo: %@\nThiếu %lu · thừa %lu · lệch %lu · cảnh báo %lu\n%@",
+            [self.result colorName], targetLabel,
             (unsigned long)self.result.missingFiles.count,
             (unsigned long)self.result.extraFiles.count,
             (unsigned long)self.result.mismatchedFiles.count,
@@ -586,7 +668,7 @@
 }
 
 - (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
-    if (self.result && indexPath.section == 0) return 92;
+    if (self.result && indexPath.section == 0) return indexPath.row == 0 ? 112 : 78;
     return UITableViewAutomaticDimension;
 }
 

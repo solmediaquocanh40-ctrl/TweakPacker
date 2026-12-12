@@ -18,6 +18,7 @@ typedef NS_ENUM(NSInteger, TPCheckColor) {
 @property (nonatomic, copy) NSString *displayName;
 @property (nonatomic, copy) NSString *version;
 @property (nonatomic, assign) TPScheme scheme;
+@property (nonatomic, assign) TPScheme targetScheme; // dạng máy đích đã chấm theo
 @property (nonatomic, assign) NSInteger percent;      // 0..100 sẵn sàng cài đặt
 @property (nonatomic, assign) TPCheckColor color;
 // Từng mục checklist: [{title, ok (NSNumber), detail}]
@@ -41,7 +42,15 @@ typedef NS_ENUM(NSInteger, TPCheckColor) {
 @interface TPCheck : NSObject
 // Kiểm tra .deb; item (nếu có) là bản backup/manifest để đối chiếu đủ file.
 // Không có item thì đối chiếu với bản đang cài trên máy (dpkg) nếu trùng package.
+// Dạng đích mặc định: dạng của bản backup (item) nếu có, không thì giữ theo
+// chính gói — kiểm tra gói roothide trên máy rootless không bị trừ điểm lệch
+// dạng oan.
 + (TPCheckResult *)checkDebAtPath:(NSString *)debPath item:(nullable TPBackupItem *)item;
+// Như trên nhưng chấm theo dạng máy đích chỉ định (tab Kiểm tra chọn tay).
+// targetScheme = TPSchemeUnknown nghĩa là giữ theo gói/bản backup như API cũ.
++ (TPCheckResult *)checkDebAtPath:(NSString *)debPath
+                             item:(nullable TPBackupItem *)item
+                     targetScheme:(TPScheme)targetScheme;
 @end
 
 NS_ASSUME_NONNULL_END

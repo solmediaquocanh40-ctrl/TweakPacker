@@ -21,6 +21,7 @@
 @property (nonatomic, assign) TPScheme scheme;
 @property (nonatomic, assign) NSInteger checkColor;
 @property (nonatomic, assign) BOOL installedDone;
+@property (nonatomic, assign) BOOL isNewest; // dot moi nhat trong kho (nhan "Moi")
 @end
 @implementation TPRestoreEntry
 @end
@@ -41,7 +42,11 @@
 @property (nonatomic, assign) BOOL repoExpanded;
 @property (nonatomic, strong) UISegmentedControl *repoFormatControl;
 @property (nonatomic, strong) UISwitch *repoIncludeSwitch;
+@property (nonatomic, copy) NSString *newestSectionKey;
 - (void)reload;
+- (NSArray<TPBackupItem *> *)vaultItems;
+- (NSString *)sectionKeyForItem:(TPBackupItem *)item;
+- (NSDate *)sessionDateForItem:(TPBackupItem *)item;
 - (void)openBackupFolder;
 - (BOOL)restoreMode;
 - (BOOL)repoMode;
@@ -174,16 +179,14 @@
         [self presentViewController:alert animated:YES completion:nil];
         return;
     }
-    [TPBackupManager recordHistoryAction:@"Xuất repo Sileo" packageID:@"" ok:YES
-                                  detail:[NSString stringWithFormat:@"%lu repo -> %@",
-                                          (unsigned long)repos.count, name]];
-    UIActivityViewController *share = [[UIActivityViewController alloc]
-        initWithActivityItems:@[[NSURL fileURLWithPath:path]] applicationActivities:nil];
-    share.popoverPresentationController.sourceView = self.view;
-    share.popoverPresentationController.sourceRect =
-        CGRectMake(self.view.bounds.size.width / 2.0, self.view.bounds.size.height / 2.0, 1, 1);
-    TPPresentDelayed(self, share);
+    // Reload truoc khi mo bang chia se (tranh dung lai bang trong luc trinh
+    // bay), chia se dung mot file vua xuat va kiem tra ton tai truoc.
     [self reload];
+    if (TPShareSingleFile(self, path)) {
+        [TPBackupManager recordHistoryAction:@"Xuất repo Sileo" packageID:@"" ok:YES
+                                      detail:[NSString stringWithFormat:@"%lu repo -> %@",
+                                              (unsigned long)repos.count, name]];
+    }
 }
 
 - (void)importReposTapped {
@@ -260,7 +263,80 @@
 }
 
 - (void)openBackupFolder {
-    [TPOpenFolder presentFromViewController:self path:[TPBackupManager backupRoot] anchorView:nil];
+    // Mo thu muc chua dot backup moi nhat (co the la dich tuy chon ngoai kho
+    // mac dinh), khong co ban nao thi mo kho mac dinh.
+    NSString *path = [TPBackupManager backupRoot];
+    TPBackupItem *newest = nil;
+    NSDate *newestDate = nil;
+    for (TPBackupItem *item in [self vaultItems]) {
+        NSDate *date = [self sessionDateForItem:item];
+        if (date && (!newestDate || [date compare:newestDate] == NSOrderedDescending)) {
+            newest = item;
+            newestDate = date;
+        }
+    }
+    if (newest.sessionRoot.length > 0) path = newest.sessionRoot;
+    [TPOpenFolder presentFromViewController:self path:path anchorView:nil];
+}
+
+// Quet toan bo kho: thu muc mac dinh + moi dich backup tuy chon da nho
+// (TPVaultExtraDirs + dich dang chon TPBackupSaveRoot). Truoc day chi quet
+// thu muc mac dinh nen backup vao dich tuy chon (vd AppGroup File Provider
+// Storage/TweakParker) xong sang Kho khong thay dot vua backup.
+- (NSArray<TPBackupItem *> *)vaultItems {
+    NSMutableArray<TPBackupItem *> *items = [NSMutableArray array];
+    NSMutableSet<NSString *> *seen = [NSMutableSet set];
+    for (NSString *directory in TPVaultScanDirectories([TPBackupManager backupRoot])) {
+        for (TPBackupItem *item in [TPBackupManager itemsInDirectory:directory] ?: @[]) {
+            // Khu trung: cung mot file (dot zip nhieu tweak thi phan biet
+            // bang packageID) chi hien mot lan du quet trung thu muc.
+            NSString *file = item.archivePath.length > 0 ? item.archivePath : item.debPath;
+            NSString *key = [NSString stringWithFormat:@"%@|%@",
+                             [file stringByStandardizingPath] ?: @"",
+                             item.packageID ?: @""];
+            if ([seen containsObject:key]) continue;
+            [seen addObject:key];
+            [items addObject:item];
+        }
+    }
+    [items sortUsingComparator:^NSComparisonResult(TPBackupItem *a, TPBackupItem *b) {
+        NSDate *dateA = [self sessionDateForItem:a];
+        NSDate *dateB = [self sessionDateForItem:b];
+        if (!dateA) return NSOrderedDescending;
+        if (!dateB) return NSOrderedAscending;
+        return [dateB compare:dateA];
+    }];
+    return [items copy];
+}
+
+// Khoa gom dot: duong dan that cua dot/file zip, de hai dot trung ten o hai
+// thu muc dich khac nhau khong bi tron thanh mot.
+- (NSString *)sectionKeyForItem:(TPBackupItem *)item {
+    if (item.archivePath.length > 0) {
+        return [@"archive:" stringByAppendingString:
+                [item.archivePath stringByStandardizingPath] ?: @""];
+    }
+    if (item.legacy) {
+        return [@"legacy:" stringByAppendingString:
+                [item.sessionRoot stringByStandardizingPath] ?: @""];
+    }
+    return [@"session:" stringByAppendingString:
+            [[item sessionDirectory] stringByStandardizingPath] ?: @""];
+}
+
+// Ngay cua dot: mtime cua thu muc dot/file zip tren dia (dot vua backup thi
+// mtime la luc backup xong), du phong ngay ghi trong manifest.
+- (NSDate *)sessionDateForItem:(TPBackupItem *)item {
+    NSString *path = item.archivePath.length > 0 ? item.archivePath
+                   : item.legacy ? item.debPath
+                   : [item sessionDirectory];
+    NSDate *modified = path.length > 0
+        ? [[NSFileManager defaultManager] attributesOfItemAtPath:path error:nil][NSFileModificationDate]
+        : nil;
+    if (modified && item.date) {
+        return [modified compare:item.date] == NSOrderedDescending ? modified : item.date;
+    }
+    return modified ?: item.date;
 }
 
 - (TPScheme)currentFilter {
@@ -303,17 +379,24 @@
         }
         entry.tweakCount += 1;
         if (item.hasPrefs) entry.hasPrefs = YES;
-        if (item.date && (!entry.date || [item.date compare:entry.date] == NSOrderedDescending)) entry.date = item.date;
+        NSDate *itemDate = [self sessionDateForItem:item];
+        if (itemDate && (!entry.date || [itemDate compare:entry.date] == NSOrderedDescending)) entry.date = itemDate;
         if (item.checkColor > entry.checkColor) entry.checkColor = item.checkColor;
         if ([installedVersions[item.packageID] isEqualToString:item.version ?: @""]) {
             doneCount[key] = @([doneCount[key] unsignedIntegerValue] + 1);
         }
     }
     NSFileManager *fm = [NSFileManager defaultManager];
-    NSString *root = [TPBackupManager backupRoot];
-    for (NSString *child in [fm contentsOfDirectoryAtPath:root error:nil] ?: @[]) {
+    // File zip/.deb le o moi thu muc dich da nho, khong chi kho mac dinh.
+    NSMutableArray<NSString *> *loosePaths = [NSMutableArray array];
+    for (NSString *root in TPVaultScanDirectories([TPBackupManager backupRoot])) {
+        for (NSString *child in [fm contentsOfDirectoryAtPath:root error:nil] ?: @[]) {
+            [loosePaths addObject:[root stringByAppendingPathComponent:child]];
+        }
+    }
+    for (NSString *full in loosePaths) {
+        NSString *child = full.lastPathComponent;
         NSString *lower = child.lowercaseString;
-        NSString *full = [root stringByAppendingPathComponent:child];
         BOOL isDir = NO;
         if (![fm fileExistsAtPath:full isDirectory:&isDir] || isDir) continue;
         BOOL archive = [lower hasSuffix:@".zip"] || [lower hasSuffix:@".tar.gz"] ||
@@ -342,6 +425,9 @@
         if (!b.date) return NSOrderedAscending;
         return [b.date compare:a.date];
     }];
+    // Dot moi nhat nam tren cung va mang nhan "Moi" (vua backup xong la thay
+    // ngay, ke ca khi nam o dich tuy chon).
+    if (entries.count > 0) entries.firstObject.isNewest = YES;
     return [entries copy];
 }
 
@@ -358,7 +444,7 @@
         [self.tableView reloadData];
         return;
     }
-    NSArray<TPBackupItem *> *all = [TPBackupManager allItems] ?: @[];
+    NSArray<TPBackupItem *> *all = [self vaultItems];
     TPScheme filter = [self currentFilter];
     NSString *query = [self.searchText.lowercaseString
         stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
@@ -386,10 +472,28 @@
     NSMutableArray<NSString *> *order = [NSMutableArray array];
     NSMutableDictionary<NSString *, NSMutableArray<TPBackupItem *> *> *groups = [NSMutableDictionary dictionary];
     for (TPBackupItem *item in items) {
-        NSString *key = item.legacy ? @"__legacy__" : (item.sessionName ?: @"");
+        NSString *key = [self sectionKeyForItem:item];
         NSMutableArray<TPBackupItem *> *group = groups[key];
         if (!group) { group = [NSMutableArray array]; groups[key] = group; [order addObject:key]; }
         [group addObject:item];
+    }
+    // Dot moi nhat (theo mtime dot/file zip, ke ca o dich tuy chon) luon nam
+    // tren cung va mang nhan "Moi" o tieu de muc; cac dot con lai giu thu tu
+    // theo kieu sap xep dang chon.
+    self.newestSectionKey = nil;
+    NSDate *newestDate = nil;
+    for (NSString *key in order) {
+        for (TPBackupItem *item in groups[key]) {
+            NSDate *date = [self sessionDateForItem:item];
+            if (date && (!newestDate || [date compare:newestDate] == NSOrderedDescending)) {
+                newestDate = date;
+                self.newestSectionKey = key;
+            }
+        }
+    }
+    if (self.newestSectionKey) {
+        [order removeObject:self.newestSectionKey];
+        [order insertObject:self.newestSectionKey atIndex:0];
     }
     NSMutableArray<NSArray<TPBackupItem *> *> *frozen = [NSMutableArray array];
     for (NSString *key in order) [frozen addObject:[groups[key] copy]];
@@ -822,11 +926,24 @@
     TPBackupItem *first = items.firstObject;
     if (!first) return nil;
     unsigned long long size = [TPBackupManager totalSizeOfItems:items];
+    BOOL isNewest = self.newestSectionKey.length > 0 &&
+        [[self sectionKeyForItem:first] isEqualToString:self.newestSectionKey];
+    NSString *newestMark = isNewest ? @"Mới • " : @"";
     if (first.legacy) {
-        return [NSString stringWithFormat:@"Bản lẻ • %lu bản • %@", (unsigned long)items.count, TPSizeString(size)];
+        return [NSString stringWithFormat:@"%@Bản lẻ • %lu bản • %@",
+                newestMark, (unsigned long)items.count, TPSizeString(size)];
     }
-    return [NSString stringWithFormat:@"%@ • %@ • %lu bản • %@",
-            first.sessionName, TPDateTimeString(first.date), (unsigned long)items.count, TPSizeString(size)];
+    // Dot nam o dich tuy chon thi ghi them ten thu muc dich de biet no o dau.
+    NSString *locationMark = @"";
+    if (first.sessionRoot.length > 0 &&
+        ![[first.sessionRoot stringByStandardizingPath]
+            isEqualToString:[[TPBackupManager backupRoot] stringByStandardizingPath]]) {
+        locationMark = [NSString stringWithFormat:@" • 📁 %@",
+                        first.sessionRoot.lastPathComponent ?: @""];
+    }
+    return [NSString stringWithFormat:@"%@%@ • %@ • %lu bản • %@%@",
+            newestMark, first.sessionName, TPDateTimeString(first.date),
+            (unsigned long)items.count, TPSizeString(size), locationMark];
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -921,7 +1038,8 @@
         cell.indentationWidth = 16;
         NSString *icon = [entry.typeLabel isEqualToString:@"Thư mục đợt"] ? @"🗂️"
             : [entry.typeLabel isEqualToString:@"File nén"] ? @"🗜️" : @"📦";
-        cell.textLabel.text = [NSString stringWithFormat:@"%@ %@", icon, entry.name ?: @""];
+        cell.textLabel.text = [NSString stringWithFormat:@"%@%@ %@",
+                               entry.isNewest ? @"Mới • " : @"", icon, entry.name ?: @""];
         NSMutableString *detail = [NSMutableString stringWithFormat:@"%@ · %lu tweak · %@",
             entry.typeLabel, (unsigned long)entry.tweakCount,
             entry.hasPrefs ? @"có prefs" : @"chưa rõ prefs"];

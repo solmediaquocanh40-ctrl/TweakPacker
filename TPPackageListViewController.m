@@ -476,13 +476,15 @@
         }
         dispatch_async(dispatch_get_main_queue(), ^{
             [hud dismiss];
+            TPVaultRememberDirectory(options.saveRoot);
             [self showBackupResultWithItems:[items copy] failures:[failures copy]
-                                sessionName:zipPath ? zipPath.lastPathComponent : session.lastPathComponent];
+                                sessionName:zipPath ? zipPath.lastPathComponent : session.lastPathComponent
+                                sessionPath:zipPath ?: session];
         });
     });
 }
 
-- (void)showBackupResultWithItems:(NSArray<TPBackupItem *> *)items failures:(NSArray<NSString *> *)failures sessionName:(NSString *)sessionName {
+- (void)showBackupResultWithItems:(NSArray<TPBackupItem *> *)items failures:(NSArray<NSString *> *)failures sessionName:(NSString *)sessionName sessionPath:(NSString *)sessionPath {
     [UIApplication sharedApplication].idleTimerDisabled = NO;
     {
         UNMutableNotificationContent *content = [[UNMutableNotificationContent alloc] init];
@@ -519,20 +521,32 @@
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Kết quả backup" message:[message copy] preferredStyle:UIAlertControllerStyleAlert];
     if (items.count > 0) {
         UIAlertAction *share = [UIAlertAction actionWithTitle:@"Chia sẻ" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-            NSString *sessionDir = [[TPBackupManager backupRoot] stringByAppendingPathComponent:sessionName];
-            NSMutableArray<NSURL *> *urls = [NSMutableArray array];
-            for (NSString *file in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:sessionDir error:nil] ?: @[]) {
-                [urls addObject:[NSURL fileURLWithPath:[sessionDir stringByAppendingPathComponent:file]]];
-            }
-            UIActivityViewController *shareVC = [[UIActivityViewController alloc] initWithActivityItems:urls applicationActivities:nil];
-            shareVC.popoverPresentationController.sourceView = self.view;
-            shareVC.popoverPresentationController.sourceRect = CGRectMake(self.view.bounds.size.width / 2.0, self.view.bounds.size.height / 2.0, 1, 1);
-            TPPresentDelayed(self, shareVC);
+            BOOL isDirectory = NO;
+            BOOL exists = sessionPath.length > 0 &&
+                [[NSFileManager defaultManager] fileExistsAtPath:sessionPath isDirectory:&isDirectory];
+            if (exists && !isDirectory) { TPShareSingleFile(self, sessionPath); return; }
+            if (!exists) { TPShareSingleFile(self, sessionPath); return; }
+            // Dot thu muc: nen thanh mot file zip roi chia se dung file do
+            // (thu muc goc giu nguyen), khong chia se nhieu URL le.
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                NSString *zipError = nil;
+                NSString *shareZip = [TPBackupManager zipSessionAtPath:sessionPath password:nil error:&zipError];
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (shareZip) TPShareSingleFile(self, shareZip);
+                    else {
+                        UIAlertController *fail = [UIAlertController alertControllerWithTitle:@"Không chia sẻ được"
+                            message:[NSString stringWithFormat:@"Nén thư mục backup %@ thất bại: %@", sessionPath, zipError ?: @"lỗi không rõ"]
+                            preferredStyle:UIAlertControllerStyleAlert];
+                        [fail addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+                        TPPresentDelayed(self, fail);
+                    }
+                });
+            });
         }];
         [alert addAction:share];
         alert.preferredAction = share;
         [alert addAction:[UIAlertAction actionWithTitle:@"Mở thư mục" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-            NSString *sessionDir = [[TPBackupManager backupRoot] stringByAppendingPathComponent:sessionName];
+            NSString *sessionDir = sessionPath;
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                 [TPOpenFolder presentFromViewController:self path:sessionDir anchorView:nil];
             });
@@ -565,10 +579,7 @@
         return;
     }
     [TPBackupManager recordHistoryAction:@"Xuất báo cáo" packageID:@"" ok:YES detail:fileName];
-    UIActivityViewController *share = [[UIActivityViewController alloc] initWithActivityItems:@[[NSURL fileURLWithPath:path]] applicationActivities:nil];
-    share.popoverPresentationController.sourceView = self.view;
-    share.popoverPresentationController.sourceRect = CGRectMake(self.view.bounds.size.width / 2.0, self.view.bounds.size.height / 2.0, 1, 1);
-    TPPresentDelayed(self, share);
+    TPShareSingleFile(self, path);
 }
 
 @end

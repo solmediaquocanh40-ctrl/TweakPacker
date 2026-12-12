@@ -71,7 +71,7 @@
     [rows addObject:@"Restore tweak này"];
     if (self.item.hasPrefs) [rows addObject:@"Chỉ khôi phục thông số (prefs)"];
     [rows addObject:@"So sánh với bản backup khác"];
-    [rows addObject:@"Chia sẻ .deb"];
+    [rows addObject:self.item.archivePath.length > 0 ? @"Chia sẻ file zip" : @"Chia sẻ .deb"];
     [rows addObject:@"Mở thư mục chứa bản này"];
     [rows addObject:@"Xoá bản backup"];
     return [rows copy];
@@ -189,11 +189,29 @@
 }
 
 - (void)restoreViaSileo {
-    [TPBackupManager recordHistoryAction:@"Restore qua Sileo" packageID:self.item.packageID ok:YES detail:@"Đã mở bảng chia sẻ .deb"];
-    UIActivityViewController *share = [[UIActivityViewController alloc] initWithActivityItems:@[[NSURL fileURLWithPath:self.item.debPath]] applicationActivities:nil];
-    share.popoverPresentationController.sourceView = self.view;
-    share.popoverPresentationController.sourceRect = CGRectMake(self.view.bounds.size.width / 2.0, self.view.bounds.size.height / 2.0, 1, 1);
-    TPPresentDelayed(self, share);
+    // Dung mot file that: dot zip thi chia se file .zip (debPath cua ban zip
+    // quet tu kho cung tro vao zip, nhung ban vua backup thi debPath nam
+    // trong thu muc dot da xoa). TPShareSingleFile kiem tra ton tai truoc,
+    // thieu thi bao ro duong dan thay vi mo bang chia se hong.
+    TPBackupItem *item = self.item;
+    NSString *primary = item.archivePath.length > 0 ? item.archivePath : item.debPath;
+    NSString *path = primary;
+    NSFileManager *fm = [NSFileManager defaultManager];
+    BOOL isDirectory = NO;
+    BOOL primaryExists = primary.length > 0 &&
+        [fm fileExistsAtPath:primary isDirectory:&isDirectory] && !isDirectory;
+    if (!primaryExists && item.archivePath.length > 0 && item.debPath.length > 0) {
+        BOOL debIsDirectory = NO;
+        if ([fm fileExistsAtPath:item.debPath isDirectory:&debIsDirectory] && !debIsDirectory) {
+            path = item.debPath;
+        }
+    }
+    if (TPShareSingleFile(self, path)) {
+        [TPBackupManager recordHistoryAction:@"Restore qua Sileo" packageID:item.packageID
+                                          ok:YES
+                                      detail:[NSString stringWithFormat:@"Đã mở bảng chia sẻ %@",
+                                              path.lastPathComponent ?: @""]];
+    }
 }
 
 - (void)restoreInAppFlow {

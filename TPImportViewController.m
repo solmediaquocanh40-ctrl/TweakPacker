@@ -1421,22 +1421,7 @@
     }
     [alert addAction:[UIAlertAction actionWithTitle:@"Gửi log" style:UIAlertActionStyleDefault
                                             handler:^(UIAlertAction *action) {
-        NSMutableArray<NSURL *> *files = [NSMutableArray array];
-        NSString *logPath = TPLogFilePath();
-        if ([[NSFileManager defaultManager] fileExistsAtPath:logPath]) {
-            [files addObject:[NSURL fileURLWithPath:logPath]];
-        }
-        NSString *helperLog = @"/var/mobile/Documents/TweakPacker-helper.log";
-        if ([[NSFileManager defaultManager] fileExistsAtPath:helperLog]) {
-            [files addObject:[NSURL fileURLWithPath:helperLog]];
-        }
-        if (files.count == 0) return;
-        UIActivityViewController *share = [[UIActivityViewController alloc]
-            initWithActivityItems:files applicationActivities:nil];
-        share.popoverPresentationController.sourceView = self.view;
-        share.popoverPresentationController.sourceRect = CGRectMake(self.view.bounds.size.width / 2.0,
-                                                                    self.view.bounds.size.height / 2.0, 1, 1);
-        [self presentViewController:share animated:YES completion:nil];
+        TPShareSingleFile(self, TPLogFilePath());
     }]];
     [alert addAction:[UIAlertAction actionWithTitle:@"Để sau" style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];

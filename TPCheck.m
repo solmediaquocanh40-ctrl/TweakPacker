@@ -18,9 +18,10 @@
 }
 - (NSString *)reportText {
     NSMutableString *text = [NSMutableString string];
-    [text appendFormat:@"TweakPacker — Báo cáo kiểm tra .deb\nFile: %@\nGói: %@ (%@) phiên bản %@\nDạng máy: %@\nKết quả: %ld%% — %@\n\nChecklist:\n",
+    [text appendFormat:@"TweakPacker — Báo cáo kiểm tra .deb\nFile: %@\nGói: %@ (%@) phiên bản %@\nDạng máy: %@ · Dạng đích chấm theo: %@\nKết quả: %ld%% — %@\n\nChecklist:\n",
      self.debPath.lastPathComponent, self.displayName, self.packageID, self.version,
-     [TPSchemeUtil nameForScheme:self.scheme], (long)self.percent, [self colorName]];
+     [TPSchemeUtil nameForScheme:self.scheme],
+     [TPSchemeUtil nameForScheme:self.targetScheme], (long)self.percent, [self colorName]];
     for (NSDictionary *row in self.checklist) {
         [text appendFormat:@"%@ %@%@\n", [row[@"ok"] boolValue] ? @"[OK]" : @"[!!]",
          row[@"title"] ?: @"",
@@ -67,6 +68,12 @@
 @interface TPCheck ()
 + (NSString *)typeNameForPath:(NSString *)path;
 + (NSString *)missingDetailText:(NSArray<NSDictionary *> *)missing;
+// Chuẩn hoá mọi đường dẫn đem so khớp bằng đúng bộ chuẩn hoá lúc nhúng
+// prefs/dữ liệu (bóc preboot/procursus/.jbroot-XXXX//var/jb), để prefs
+// nhúng được nhận diện thay vì bị tính file thừa.
++ (NSString *)normalizedPath:(NSString *)path;
++ (BOOL)isEmbeddedPrefsLikePath:(NSString *)neutralPath;
++ (NSArray<NSString *> *)dedupedStrings:(NSArray<NSString *> *)strings;
 @end
 
 @implementation TPCheck
@@ -110,6 +117,33 @@
     return [warnings copy];
 }
 
++ (NSString *)normalizedPath:(NSString *)path {
+    return [TPBackupManager normalizedNeutralPathForSourcePath:path ?: @""];
+}
+
++ (BOOL)isEmbeddedPrefsLikePath:(NSString *)neutralPath {
+    NSString *lower = neutralPath.lowercaseString;
+    if ([lower hasSuffix:@".prefs.plist"]) return YES;
+    if ([lower hasSuffix:@".plist"] &&
+        ([lower containsString:@"/preferences/"] ||
+         [lower hasPrefix:@"var/mobile/library/preferences/"] ||
+         [lower containsString:@"/libsandy/"] ||
+         [lower hasPrefix:@"library/libsandy/"])) return YES;
+    if ([lower containsString:@"application support/"] &&
+        ([lower hasSuffix:@".plist"] || [lower hasSuffix:@".json"])) return YES;
+    return NO;
+}
+
++ (NSArray<NSString *> *)dedupedStrings:(NSArray<NSString *> *)strings {
+    NSMutableArray<NSString *> *result = [NSMutableArray array];
+    for (NSString *string in strings) {
+        if (string.length > 0 && ![result containsObject:string]) {
+            [result addObject:string];
+        }
+    }
+    return [result copy];
+}
+
 + (NSString *)missingDetailText:(NSArray<NSDictionary *> *)missing {
     NSMutableArray<NSString *> *lines = [NSMutableArray array];
     for (NSDictionary *m in missing) {
@@ -121,6 +155,12 @@
 }
 
 + (TPCheckResult *)checkDebAtPath:(NSString *)debPath item:(TPBackupItem *)item {
+    return [self checkDebAtPath:debPath item:item targetScheme:TPSchemeUnknown];
+}
+
++ (TPCheckResult *)checkDebAtPath:(NSString *)debPath
+                             item:(TPBackupItem *)item
+                     targetScheme:(TPScheme)requestedTargetScheme {
     TPCheckResult *result = [[TPCheckResult alloc] init];
     result.debPath = debPath;
     NSMutableArray<NSDictionary *> *checklist = [NSMutableArray array];
@@ -133,6 +173,14 @@
     __block NSInteger score = 100;
     NSMutableArray<NSDictionary *> *deductions = [NSMutableArray array];
     void (^deduct)(NSInteger, NSString *) = ^(NSInteger points, NSString *reason) {
+        // Cùng một lý do chỉ trừ một lần — tránh cảnh báo/trừ điểm trùng lặp.
+        for (NSDictionary *existing in deductions) {
+            if ([existing[@"reason"] isEqualToString:reason ?: @""]) {
+                TPLog(@"Kiem tra %@: bo qua khoan tru trung lap — %@",
+                      debPath.lastPathComponent, reason);
+                return;
+            }
+        }
         score -= points;
         [deductions addObject:@{ @"points": @(points), @"reason": reason ?: @"" }];
         TPLog(@"Kiem tra %@: tru %ld diem — %@",
@@ -146,6 +194,10 @@
         result.displayName = item.displayName ?: debPath.lastPathComponent;
         result.version = item.version ?: @"";
         result.scheme = TPSchemeUnknown;
+        result.targetScheme = requestedTargetScheme != TPSchemeUnknown
+            ? requestedTargetScheme
+            : (item && item.scheme != TPSchemeUnknown ? item.scheme
+                                                      : [TPSchemeUtil deviceScheme]);
         [self addCheck:checklist title:@"Cấu trúc gói .deb" ok:NO
                 detail:readError.localizedDescription ?: @"Không đọc được gói"];
         result.checklist = [checklist copy];
@@ -171,12 +223,17 @@
     NSMutableArray<NSString *> *paths = [NSMutableArray array];
     NSMutableSet<NSString *> *neutralPaths = [NSMutableSet set];
     NSMutableDictionary<NSString *, NSNumber *> *sizeByNeutral = [NSMutableDictionary dictionary];
+    NSMutableArray<NSString *> *badCanonicalPaths = [NSMutableArray array];
     for (TPDebEntry *entry in reader.dataEntries) {
         [paths addObject:entry.path];
-        NSString *neutral = [TPConvert neutralPathForDebPath:entry.path];
+        NSString *neutral = [self normalizedPath:entry.path];
         if (entry.isFile || entry.isLink) {
             [neutralPaths addObject:neutral];
             sizeByNeutral[neutral] = @(entry.size);
+            if ([TPBackupManager pathContainsCanonicalJbrootMarker:entry.path] &&
+                ![badCanonicalPaths containsObject:entry.path]) {
+                [badCanonicalPaths addObject:entry.path];
+            }
         }
     }
     result.scheme = [TPSchemeUtil schemeForArchitecture:[reader controlField:@"Architecture"] paths:paths];
@@ -197,7 +254,7 @@
         for (NSDictionary *file in expectedFiles) {
             NSString *type = file[@"type"];
             if (![type isEqualToString:@"0"] && ![type isEqualToString:@"2"]) continue;
-            NSString *neutral = [TPConvert neutralPathForDebPath:file[@"path"] ?: @""];
+            NSString *neutral = [self normalizedPath:file[@"path"] ?: @""];
             if ([neutral isEqualToString:@"var"] || [neutral isEqualToString:@"var/jb"]) continue;
             [expectedNeutral addObject:neutral];
             if (![neutralPaths containsObject:neutral]) {
@@ -222,7 +279,7 @@
             NSString *expectedHash = file[@"sha256"];
             if (expectedHash.length > 0 && [neutralPaths containsObject:neutral]) {
                 for (TPDebEntry *entry in reader.dataEntries) {
-                    if ([[TPConvert neutralPathForDebPath:entry.path] isEqualToString:neutral] && entry.isFile) {
+                    if ([[self normalizedPath:entry.path] isEqualToString:neutral] && entry.isFile) {
                         NSData *data = [reader dataForEntry:entry];
                         NSString *hash = data ? [TPArchive sha256HexForData:data] : nil;
                         if (hash && ![hash isEqualToString:expectedHash]) {
@@ -263,7 +320,7 @@
         }
         if (installed) {
             for (NSString *listed in installed.listedPaths) {
-                NSString *neutral = [TPDpkg debPathForListedPath:listed];
+                NSString *neutral = [self normalizedPath:listed];
                 NSString *real = [TPDpkg realPathForListedPath:listed];
                 if (!real) continue;
                 struct stat st;
@@ -293,6 +350,37 @@
         }
     }
 
+    // Prefs/dữ liệu nhúng khai trong manifest: chuẩn hoá source/embedPath
+    // bằng đúng bộ chuẩn hoá lúc backup rồi coi là file thuộc bản backup —
+    // không liệt kê thừa, không trừ điểm (trước đây prefs libSandy nhúng ở
+    // đường dẫn canonical bị tính thừa và trừ điểm).
+    NSMutableSet<NSString *> *recognizedEmbedded = [NSMutableSet set];
+    NSMutableSet<NSString *> *recognizedPrefs = [NSMutableSet set];
+    if (item) {
+        NSArray<NSArray<NSDictionary *> *> *embeddedGroups =
+            @[item.prefsBackups ?: @[], item.dataBackups ?: @[]];
+        for (NSUInteger groupIndex = 0; groupIndex < embeddedGroups.count; groupIndex++) {
+            for (NSDictionary *entry in embeddedGroups[groupIndex]) {
+                if (![entry isKindOfClass:[NSDictionary class]]) continue;
+                for (NSString *key in @[@"embedPath", @"neutralPath", @"source"]) {
+                    NSString *value = entry[key];
+                    if (![value isKindOfClass:[NSString class]] || value.length == 0) continue;
+                    NSString *neutral = [self normalizedPath:value];
+                    if (neutral.length == 0) continue;
+                    [recognizedEmbedded addObject:neutral];
+                    if (groupIndex == 0) [recognizedPrefs addObject:neutral];
+                }
+            }
+        }
+    }
+    // Chỉ bổ sung vào danh sách gốc khi đã có danh sách gốc để đối chiếu;
+    // không có manifest/bản đang cài thì không rà thừa (tránh trừ oan).
+    if (expectedNeutral.count > 0) {
+        for (NSString *neutral in recognizedEmbedded) {
+            if ([neutralPaths containsObject:neutral]) [expectedNeutral addObject:neutral];
+        }
+    }
+
     // File thừa: có trong .deb nhưng không có trong danh sách gốc
     // (manifest/bản đang cài). Prefs nhúng kèm theo vẫn liệt kê rõ,
     // ghi chú là prefs kèm theo chứ không trừ điểm oan.
@@ -301,10 +389,8 @@
             [[neutralPaths.allObjects sortedArrayUsingSelector:@selector(compare:)] mutableCopy];
         for (NSString *neutral in extraSorted) {
             if ([expectedNeutral containsObject:neutral]) continue;
-            NSString *lower = neutral.lowercaseString;
-            BOOL embeddedPrefs = ([lower containsString:@"/preferences/"] ||
-                                  [lower hasPrefix:@"var/mobile/library/preferences/"]) &&
-                                 [lower hasSuffix:@".plist"];
+            if ([recognizedEmbedded containsObject:neutral]) continue;
+            BOOL embeddedPrefs = [self isEmbeddedPrefsLikePath:neutral];
             [extraFiles addObject:@{
                 @"name": neutral.lastPathComponent ?: neutral,
                 @"path": [@"/" stringByAppendingString:neutral],
@@ -342,12 +428,10 @@
     // Prefs trong gói hoặc đi kèm bản backup.
     BOOL prefsInDeb = NO;
     for (NSString *neutral in neutralPaths) {
-        NSString *lower = neutral.lowercaseString;
-        // Prefs nhung co the nam o Preferences chung, container app, Application Support...
-        if (([lower containsString:@"/preferences/"] || [lower hasPrefix:@"var/mobile/library/preferences/"]) &&
-            [lower hasSuffix:@".plist"]) { prefsInDeb = YES; break; }
-        if ([lower containsString:@"application support/"] &&
-            ([lower hasSuffix:@".plist"] || [lower hasSuffix:@".json"])) { prefsInDeb = YES; break; }
+        // Prefs nhúng có thể nằm ở Preferences chung, libSandy, container
+        // app, Application Support... hoặc được manifest khai rõ.
+        if ([recognizedPrefs containsObject:neutral] ||
+            [self isEmbeddedPrefsLikePath:neutral]) { prefsInDeb = YES; break; }
     }
     result.hasPrefs = prefsInDeb || (item && item.hasPrefs);
     [self addCheck:checklist title:@"Kèm prefs (setting đã chỉnh)" ok:result.hasPrefs
@@ -374,7 +458,8 @@
 
     // An toàn script + điểm nhạy cảm.
     BOOL scriptCritical = NO;
-    NSArray<NSString *> *scriptWarnings = [self scriptWarningsForReader:reader critical:&scriptCritical];
+    NSArray<NSString *> *scriptWarnings =
+        [self dedupedStrings:[self scriptWarningsForReader:reader critical:&scriptCritical]];
     [warnings addObjectsFromArray:scriptWarnings];
     if (scriptCritical) critical = YES;
     if (scriptWarnings.count > 0) deduct(scriptCritical ? 40 : 12, [NSString stringWithFormat:@"script cài đặt có %lu điểm cần lưu ý: %@", (unsigned long)scriptWarnings.count, [scriptWarnings componentsJoinedByString:@"; "]]);
@@ -384,7 +469,7 @@
                                                 (unsigned long)scriptWarnings.count]];
     BOOL deductedSetuid = NO, deductedDaemon = NO;
     for (TPDebEntry *entry in reader.dataEntries) {
-        NSString *neutral = [TPConvert neutralPathForDebPath:entry.path];
+        NSString *neutral = [self normalizedPath:entry.path];
         if (entry.isFile && (entry.mode & 04000)) {
             if (!deductedSetuid) { deductedSetuid = YES;
             deduct(8, [NSString stringWithFormat:@"file setuid: %@", neutral]); }
@@ -405,12 +490,21 @@
         }
     }
 
-    // Dang may dich: ban backup vua convert thi cham theo dang dich da chon
-    // (item.scheme), khong cham theo may hien tai — truoc day goi roothide
-    // backup tren may rootless bi tru 25 diem lech dang + 10 canh bao convert
-    // ra 65%% do/75%% vang ma khong ghi ly do. Kiem tra le thi cham theo may nay.
+    // Dạng máy đích: người dùng chọn tay ở tab Kiểm tra thì chấm theo lựa
+    // chọn đó; không chọn (Unknown) thì giữ theo bản backup (item.scheme),
+    // không có item thì giữ theo chính gói — kiểm tra gói roothide trên máy
+    // rootless không còn bị trừ 25 điểm lệch dạng oan. Chỉ khi không suy
+    // được dạng gói mới rơi về dạng máy hiện tại.
     TPScheme device = [TPSchemeUtil deviceScheme];
-    TPScheme target = (item && item.scheme != TPSchemeUnknown) ? item.scheme : device;
+    TPScheme target = requestedTargetScheme;
+    if (target == TPSchemeUnknown && item && item.scheme != TPSchemeUnknown) {
+        target = item.scheme;
+    }
+    if (target == TPSchemeUnknown && result.scheme != TPSchemeUnknown) {
+        target = result.scheme;
+    }
+    if (target == TPSchemeUnknown) target = device;
+    result.targetScheme = target;
     BOOL schemeMatch = (result.scheme == target);
     [self addCheck:checklist title:@"Đúng dạng máy đích" ok:schemeMatch
             detail:[NSString stringWithFormat:@"Gói: %@ · Dạng đích: %@ · Máy hiện tại: %@%@",
@@ -424,7 +518,8 @@
                     [TPSchemeUtil nameForScheme:target]]);
         if (result.scheme == TPSchemeUnknown) critical = YES;
     }
-    NSArray<NSString *> *convertWarnings = [TPConvert convertWarningsForDebAtPath:debPath toScheme:target];
+    NSArray<NSString *> *convertWarnings =
+        [self dedupedStrings:[TPConvert convertWarningsForDebAtPath:debPath toScheme:target]];
     for (NSString *warning in convertWarnings) {
         if (![warnings containsObject:warning]) [warnings addObject:warning];
     }
@@ -453,14 +548,36 @@
         deduct([capByCategory[category] integerValue],
                [group componentsJoinedByString:@"; "]);
     }
-    // Prefs nhung sai duong dan (nam duoi var/jb/var/mobile) la loi convert.
-    for (NSString *neutral in neutralPaths) {
-        if ([neutral hasPrefix:@"var/jb/var/mobile/"]) {
-            critical = YES;
-            deduct(20, [NSString stringWithFormat:
-                @"prefs nhúng sai đường dẫn %@ — đúng phải là var/mobile/Library/Preferences/...",
-                neutral]);
+    // Prefs nhúng sai đường dẫn (nằm dưới var/jb/var/mobile) là lỗi convert;
+    // gom thành một khoản trừ duy nhất liệt kê đủ file.
+    NSMutableArray<NSString *> *wrongMobilePaths = [NSMutableArray array];
+    for (NSString *path in paths) {
+        NSString *trimmed = path;
+        while ([trimmed hasPrefix:@"./"]) trimmed = [trimmed substringFromIndex:2];
+        while ([trimmed hasPrefix:@"/"]) trimmed = [trimmed substringFromIndex:1];
+        if ([trimmed hasPrefix:@"var/jb/var/mobile/"] &&
+            ![wrongMobilePaths containsObject:trimmed]) {
+            [wrongMobilePaths addObject:trimmed];
         }
+    }
+    if (wrongMobilePaths.count > 0) {
+        critical = YES;
+        deduct(20, [NSString stringWithFormat:
+            @"prefs nhúng sai đường dẫn %@ — đúng phải là var/mobile/Library/Preferences/...",
+            [[wrongMobilePaths sortedArrayUsingSelector:@selector(compare:)]
+             componentsJoinedByString:@", "]]);
+    }
+    // File còn đường dẫn canonical của máy nguồn (preboot/procursus/
+    // .jbroot-) sẽ cài sai chỗ trên mọi máy khác — một khoản trừ duy nhất.
+    if (badCanonicalPaths.count > 0) {
+        critical = YES;
+        NSString *reason = [NSString stringWithFormat:
+            @"%lu file nhúng sai đường dẫn canonical của máy nguồn (sẽ cài sai chỗ): %@",
+            (unsigned long)badCanonicalPaths.count,
+            [[badCanonicalPaths sortedArrayUsingSelector:@selector(compare:)]
+             componentsJoinedByString:@", "]];
+        deduct(20, reason);
+        if (![warnings containsObject:reason]) [warnings addObject:reason];
     }
 
     // Phụ thuộc + xung đột.
@@ -501,7 +618,7 @@
     result.missingFiles = [missing copy];
     result.extraFiles = [extraFiles copy];
     result.mismatchedFiles = [mismatched copy];
-    result.warnings = [warnings copy];
+    result.warnings = [self dedupedStrings:warnings];
     result.deductions = [deductions copy];
     TPLog(@"Kiem tra %@: %ld%% mau %@, thieu %lu, canh bao %lu, tru diem %lu khoan%@",
           debPath.lastPathComponent, (long)result.percent, [result colorName],

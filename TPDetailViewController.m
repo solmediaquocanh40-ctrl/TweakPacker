@@ -256,14 +256,35 @@
                 [hud updateWithStep:[NSString stringWithFormat:@"%@\n%@", package.displayName, step] fraction:fraction];
             });
         } error:&errorMessage];
+        NSString *zipWarning = nil;
         if (item && options.zipFormat) {
             NSString *zipError = nil;
             NSString *zipPath = [TPBackupManager zipSessionAtPath:session
                                                          password:options.zipPassword
                                                             error:&zipError];
-            if (zipPath) {
+            BOOL zipIsDirectory = NO;
+            BOOL zipExists = zipPath.length > 0 &&
+                [[NSFileManager defaultManager] fileExistsAtPath:zipPath
+                                                     isDirectory:&zipIsDirectory] &&
+                !zipIsDirectory;
+            if (zipExists) {
+                // Chi xoa thu muc dot khi file zip that su nam tren dia;
+                // archivePath la file duy nhat con lai de chia se/mo kho.
                 [[NSFileManager defaultManager] removeItemAtPath:session error:nil];
                 item.archivePath = zipPath;
+            } else {
+                // Giu nguyen thu muc dot (khong xoa) de con ban backup dung duoc.
+                zipWarning = [NSString stringWithFormat:
+                    @"\nChưa nén zip được (%@) — đã giữ nguyên thư mục đợt backup.",
+                    zipError ?: @"không thấy file zip sau khi nén"];
+            }
+        }
+        if (item) {
+            // Nho dich luu (ke ca dich tuy chon ngoai kho mac dinh) de Kho
+            // backup quet thay dot vua backup.
+            TPVaultRememberDirectory(options.saveRoot);
+            if (item.archivePath.length > 0) {
+                TPVaultRememberDirectory(item.archivePath.stringByDeletingLastPathComponent);
             }
         }
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -277,6 +298,7 @@
             NSMutableString *message = [NSMutableString stringWithFormat:@"Đã backup %@ %@ vào đợt %@.\nKiểm tra: %@ · %ld%% (%@)",
                 item.displayName, item.version, item.sessionName, item.integrityNote,
                 (long)item.checkPercent, item.checkColor == 0 ? @"xanh" : (item.checkColor == 2 ? @"đỏ" : @"vàng")];
+            if (zipWarning) [message appendString:zipWarning];
             if (item.hasPrefs) {
                 for (NSDictionary *prefs in item.prefsBackups) {
                     [message appendFormat:@"\nPrefs: %@", prefs[@"source"] ?: @""];
@@ -297,22 +319,27 @@
 }
 
 - (void)shareBackupItem:(TPBackupItem *)item {
-    NSMutableArray<NSURL *> *urls = [NSMutableArray arrayWithObject:[NSURL fileURLWithPath:item.debPath]];
-    NSString *sessionDir = [item sessionDirectory];
-    for (NSDictionary<NSString *, NSString *> *prefs in item.prefsBackups) {
-        NSString *file = prefs[@"file"];
-        if (file.length > 0) [urls addObject:[NSURL fileURLWithPath:[sessionDir stringByAppendingPathComponent:file]]];
-    }
-    if (!item.legacy) {
-        NSString *manifest = [sessionDir stringByAppendingPathComponent:[item.packageID stringByAppendingString:@".manifest.json"]];
-        if ([[NSFileManager defaultManager] fileExistsAtPath:manifest]) {
-            [urls addObject:[NSURL fileURLWithPath:manifest]];
+    // Chia se dung MOT file that: dot zip thi file .zip (thu muc dot da bi
+    // xoa sau khi nen, debPath/prefs ben trong khong con ton tai — ban cu
+    // chia se chinh cac duong da chet do nen bang chia se hong), dot thu muc
+    // thi file .deb trong dot. Khong kem prefs/manifest: chi can mot URL
+    // thieu la ca bang chia se hong, ma prefs da nam trong zip/dot roi.
+    NSString *primary = item.archivePath.length > 0 ? item.archivePath : item.debPath;
+    NSString *path = primary;
+    NSFileManager *fm = [NSFileManager defaultManager];
+    BOOL isDirectory = NO;
+    BOOL primaryExists = primary.length > 0 &&
+        [fm fileExistsAtPath:primary isDirectory:&isDirectory] && !isDirectory;
+    if (!primaryExists && item.archivePath.length > 0 && item.debPath.length > 0) {
+        BOOL debIsDirectory = NO;
+        if ([fm fileExistsAtPath:item.debPath isDirectory:&debIsDirectory] && !debIsDirectory) {
+            // Zip khong con nhung thu muc dot van con (nen zip hong giua
+            // chung): chia se .deb thay vi bao thieu file zip.
+            path = item.debPath;
         }
     }
-    UIActivityViewController *share = [[UIActivityViewController alloc] initWithActivityItems:urls applicationActivities:nil];
-    share.popoverPresentationController.sourceView = self.view;
-    share.popoverPresentationController.sourceRect = CGRectMake(self.view.bounds.size.width / 2.0, self.view.bounds.size.height / 2.0, 1, 1);
-    TPPresentDelayed(self, share);
+    // TPShareSingleFile tu kiem tra lai va bao ro duong dan neu van thieu.
+    TPShareSingleFile(self, path);
 }
 
 @end

@@ -46,15 +46,25 @@
 
 - (void)shareLog {
     NSString *path = TPLogFilePath();
-    if (![[NSFileManager defaultManager] fileExistsAtPath:path]) {
-        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Chưa có file log" message:@"File log gỡ lỗi chưa được tạo." preferredStyle:UIAlertControllerStyleAlert];
+    BOOL isDirectory = NO;
+    if (path.length == 0 ||
+        ![[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&isDirectory] ||
+        isDirectory) {
+        UIAlertController *alert = [UIAlertController
+            alertControllerWithTitle:@"Chưa có file log"
+            message:[NSString stringWithFormat:
+                @"Không thấy file log gỡ lỗi tại:\n%@",
+                path.length > 0 ? path : @"(đường dẫn trống)"]
+            preferredStyle:UIAlertControllerStyleAlert];
         [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
-        [self presentViewController:alert animated:YES completion:nil];
+        TPPresentDelayed(self, alert);
         return;
     }
     UIActivityViewController *share = [[UIActivityViewController alloc] initWithActivityItems:@[[NSURL fileURLWithPath:path]] applicationActivities:nil];
     share.popoverPresentationController.barButtonItem = self.navigationItem.rightBarButtonItem;
-    [self presentViewController:share animated:YES completion:nil];
+    // Qua TPPresentDelayed de present tu man tren cung con song, tranh bi
+    // UIKit bo qua khi man hinh dang chuyen canh/modal khac dang che.
+    TPPresentDelayed(self, share);
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {

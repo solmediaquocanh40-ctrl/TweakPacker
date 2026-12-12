@@ -67,6 +67,123 @@
     return [TPDebBuilder outputDirectory];
 }
 
++ (BOOL)pathContainsCanonicalJbrootMarker:(NSString *)path {
+    NSString *p = path ?: @"";
+    return [p containsString:@"preboot/"] ||
+           [p containsString:@"/procursus/"] ||
+           [p hasPrefix:@"procursus/"] ||
+           [p containsString:@".jbroot-"] ||
+           [p containsString:@"/.jbroot/"] ||
+           [p hasPrefix:@".jbroot/"] ||
+           [p hasPrefix:@"private/"];
+}
+
+// Bóc mọi tiền tố jbroot canonical khỏi đường dẫn nguồn. Nguồn prefs trên
+// Dopamine thường bị canonical hoá thành
+// /private/preboot/<hash>/dopamine-XXX/procursus/Library/... trong khi
+// jbPrefix là /var/jb, nên cách cũ (chỉ bóc /var/jb) để lọt nguyên đường
+// dẫn canonical vào .deb (bằng chứng libSandy 1.2.7). Lặp tới khi ổn định
+// để xử lý cả dạng lồng nhau (var/jb/private/preboot/.../procursus/...).
++ (NSString *)normalizedNeutralPathForSourcePath:(NSString *)path {
+    NSString *p = [(path ?: @"") stringByTrimmingCharactersInSet:
+                   [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    for (NSInteger iteration = 0; iteration < 8; iteration++) {
+        NSString *before = p;
+        while ([p hasPrefix:@"./"]) p = [p substringFromIndex:2];
+        while ([p hasPrefix:@"/"]) p = [p substringFromIndex:1];
+        if ([p hasPrefix:@"private/var/jb/"]) {
+            p = [p substringFromIndex:@"private/var/jb/".length];
+        } else if ([p hasPrefix:@"private/var/"]) {
+            // /private/var/mobile/... -> var/mobile/... (giữ nguyên phần var/).
+            p = [p substringFromIndex:@"private/".length];
+        }
+        // .../procursus/... của jbroot canonical trong preboot.
+        if ([p hasPrefix:@"procursus/"]) {
+            p = [p substringFromIndex:@"procursus/".length];
+        } else {
+            NSRange procursus = [p rangeOfString:@"/procursus/"];
+            if (procursus.location != NSNotFound) {
+                NSString *prefix = [p substringToIndex:procursus.location];
+                if ([prefix containsString:@"preboot"] ||
+                    [prefix containsString:@"dopamine-"] ||
+                    [prefix containsString:@".jbroot-"] ||
+                    [prefix hasPrefix:@"private/"]) {
+                    p = [p substringFromIndex:procursus.location + procursus.length];
+                }
+            }
+        }
+        // private/preboot/<hash>/dopamine-XXX/... (không có procursus).
+        if ([p containsString:@"preboot/"]) {
+            NSRange dopamine = [p rangeOfString:@"/dopamine-"];
+            if (dopamine.location != NSNotFound) {
+                NSRange slash = [p rangeOfString:@"/" options:0
+                                            range:NSMakeRange(dopamine.location + 1,
+                                                              p.length - dopamine.location - 1)];
+                if (slash.location != NSNotFound) {
+                    p = [p substringFromIndex:slash.location + 1];
+                }
+            }
+        }
+        // .jbroot-XXXX/ (roothide) và .jbroot/ ở bất kỳ vị trí tiền tố nào.
+        for (NSString *marker in @[@".jbroot-", @".jbroot/"]) {
+            if ([p hasPrefix:marker]) {
+                NSRange slash = [p rangeOfString:@"/"];
+                if (slash.location != NSNotFound) {
+                    p = [p substringFromIndex:slash.location + 1];
+                }
+            } else {
+                NSRange found = [p rangeOfString:[@"/" stringByAppendingString:marker]];
+                if (found.location != NSNotFound) {
+                    NSUInteger segmentStart = found.location + 1;
+                    NSRange slash = [p rangeOfString:@"/" options:0
+                                                range:NSMakeRange(segmentStart,
+                                                                  p.length - segmentStart)];
+                    if (slash.location != NSNotFound) {
+                        p = [p substringFromIndex:slash.location + 1];
+                    }
+                }
+            }
+        }
+        if ([p isEqualToString:@"var/jb"]) {
+            p = @"";
+        } else if ([p hasPrefix:@"var/jb/"]) {
+            p = [p substringFromIndex:@"var/jb/".length];
+        }
+        if ([p isEqualToString:before]) break;
+    }
+    return p;
+}
+
++ (NSString *)embedPathForSourcePath:(NSString *)path scheme:(TPScheme)scheme {
+    NSString *neutral = [self normalizedNeutralPathForSourcePath:path];
+    if (neutral.length == 0) return @"";
+    NSString *embed = nil;
+    if ([neutral isEqualToString:@"var/mobile"] ||
+        [neutral hasPrefix:@"var/mobile/"]) {
+        embed = neutral;
+    } else if (scheme == TPSchemeRootless) {
+        embed = [@"var/jb/" stringByAppendingString:neutral];
+    } else {
+        embed = neutral;
+    }
+    if ([self pathContainsCanonicalJbrootMarker:embed]) {
+        // Lớp phòng thủ cuối: chuẩn hoá lại chính kết quả rồi áp dạng đích.
+        NSString *retryNeutral = [self normalizedNeutralPathForSourcePath:embed];
+        if (retryNeutral.length > 0 &&
+            ![retryNeutral isEqualToString:@"var/mobile"] &&
+            ![retryNeutral hasPrefix:@"var/mobile/"] &&
+            scheme == TPSchemeRootless) {
+            embed = [@"var/jb/" stringByAppendingString:retryNeutral];
+        } else {
+            embed = retryNeutral;
+        }
+    }
+    if ([self pathContainsCanonicalJbrootMarker:embed]) {
+        TPLog(@"CANH BAO LON: duong dan nhung van con dau vet canonical cua may nguon: %@ (nguon %@) — file nay se cai sai cho!", embed, path);
+    }
+    return embed;
+}
+
 + (NSDateFormatter *)sessionNameFormatter {
     static NSDateFormatter *formatter = nil;
     static dispatch_once_t onceToken;
@@ -187,6 +304,7 @@
     if (progress) progress(@"Đang rà thông số (prefs)…", 0.1f);
     NSMutableArray<NSDictionary *> *prefsBackups = [NSMutableArray array];
     NSMutableArray<NSDictionary *> *extraEntries = [NSMutableArray array];
+    NSMutableArray<NSString *> *embedWarnings = [NSMutableArray array];
     BOOL prefsScanned = options.includePrefs;
     if (options.includePrefs) {
         for (NSDictionary<NSString *, NSString *> *found in [TPDpkg prefsFilesForPackage:package]) {
@@ -207,15 +325,24 @@
             }
             if (![self copySourceFile:src toPath:dest]) continue;
             NSData *data = [NSData dataWithContentsOfFile:dest];
-            // Nhúng vào .deb đúng đường dẫn gốc (var/mobile/... giữ nguyên mọi dạng máy;
-            // prefs trong jbroot thì theo dạng đích).
-            NSString *neutral = [TPConvert neutralPathForDebPath:src];
-            NSString *debEntryPath = [TPConvert pathForNeutralPath:neutral scheme:scheme];
-            if (data) {
+            // Nhúng vào .deb theo đường dẫn đã chuẩn hoá (bóc jbroot canonical
+            // preboot/procursus/.jbroot-XXXX//var/jb; var/mobile/... giữ nguyên
+            // mọi dạng máy, prefs trong jbroot thì theo dạng đích).
+            NSString *neutral = [self normalizedNeutralPathForSourcePath:src];
+            NSString *debEntryPath = [self embedPathForSourcePath:src scheme:scheme];
+            if (data && debEntryPath.length > 0) {
                 [extraEntries addObject:@{ @"path": debEntryPath, @"data": data, @"mode": @0644 }];
+            }
+            if ([self pathContainsCanonicalJbrootMarker:debEntryPath]) {
+                NSString *warning = [NSString stringWithFormat:
+                    @"⚠ Prefs %@ nhúng sai đường dẫn canonical %@ — file sẽ cài sai chỗ, cần kiểm tra lại bản backup này.",
+                    src.lastPathComponent, debEntryPath];
+                if (![embedWarnings containsObject:warning]) [embedWarnings addObject:warning];
+                TPLog(@"CANH BAO LON: %@", warning);
             }
             [prefsBackups addObject:@{
                 @"label": label, @"file": fileName, @"source": src,
+                @"embedPath": debEntryPath, @"neutralPath": neutral,
                 @"size": @(data.length),
                 @"sha256": data ? [TPArchive sha256HexForData:data] : @"",
             }];
@@ -238,16 +365,26 @@
             NSString *dest = [sessionDirectory stringByAppendingPathComponent:fileName];
             if (![self copySourceFile:src toPath:dest]) continue;
             NSData *data = [NSData dataWithContentsOfFile:dest];
-            NSString *neutral = [TPConvert neutralPathForDebPath:src];
-            if (data) {
-                [extraEntries addObject:@{ @"path": [TPConvert pathForNeutralPath:neutral scheme:scheme],
+            NSString *neutral = [self normalizedNeutralPathForSourcePath:src];
+            NSString *debEntryPath = [self embedPathForSourcePath:src scheme:scheme];
+            if (data && debEntryPath.length > 0) {
+                [extraEntries addObject:@{ @"path": debEntryPath,
                                            @"data": data, @"mode": @0644 }];
+            }
+            if ([self pathContainsCanonicalJbrootMarker:debEntryPath]) {
+                NSString *warning = [NSString stringWithFormat:
+                    @"⚠ Dữ liệu %@ nhúng sai đường dẫn canonical %@ — file sẽ cài sai chỗ, cần kiểm tra lại bản backup này.",
+                    src.lastPathComponent, debEntryPath];
+                if (![embedWarnings containsObject:warning]) [embedWarnings addObject:warning];
+                TPLog(@"CANH BAO LON: %@", warning);
             }
             [dataBackups addObject:@{
                 @"label": label, @"file": fileName, @"source": src,
+                @"embedPath": debEntryPath, @"neutralPath": neutral,
                 @"size": @(data.length),
                 @"sha256": data ? [TPArchive sha256HexForData:data] : @"",
             }];
+            TPLog(@"Da backup du lieu %@ -> %@ (nhung vao .deb tai %@)", src, fileName, debEntryPath);
         }
     }
 
@@ -269,15 +406,16 @@
         return nil;
     }
     // Đổi tên file .deb gắn hậu tố dạng máy khi convert khác dạng máy hiện tại.
-    NSArray<NSString *> *convertWarnings = @[];
+    // Cảnh báo nhúng sai đường dẫn phải hiện kể cả khi không convert dạng máy.
+    NSMutableArray<NSString *> *mergedWarnings = [embedWarnings mutableCopy];
     if (scheme != [TPSchemeUtil deviceScheme]) {
-        NSMutableArray<NSString *> *merged =
-            [[TPConvert convertWarningsForDebAtPath:debPath toScheme:scheme] mutableCopy];
-        for (NSString *warning in [TPConvert takePatchWarnings]) {
-            if (![merged containsObject:warning]) [merged addObject:warning];
+        for (NSString *warning in [TPConvert convertWarningsForDebAtPath:debPath toScheme:scheme]) {
+            if (![mergedWarnings containsObject:warning]) [mergedWarnings addObject:warning];
         }
-        convertWarnings = [merged copy];
-        for (NSString *warning in convertWarnings) {
+        for (NSString *warning in [TPConvert takePatchWarnings]) {
+            if (![mergedWarnings containsObject:warning]) [mergedWarnings addObject:warning];
+        }
+        for (NSString *warning in mergedWarnings) {
             TPLog(@"Canh bao convert %@: %@", package.packageID, warning);
         }
         NSString *suffix = [NSString stringWithFormat:@"-%@.deb", [TPSchemeUtil nameForScheme:scheme].lowercaseString];
@@ -287,6 +425,7 @@
             debPath = renamed;
         }
     }
+    NSArray<NSString *> *convertWarnings = [mergedWarnings copy];
 
     // 3) Kiểm tra toàn vẹn + tự kiểm tra 3 màu.
     if (progress) progress(@"Đang kiểm tra lại file .deb…", 0.8f);
@@ -331,7 +470,18 @@
     [missing minusSet:foundPaths];
     NSMutableSet<NSString *> *extra = [foundPaths mutableCopy];
     [extra minusSet:expected];
-    BOOL integrityOK = reader != nil && missing.count == 0 && extra.count == 0;
+    // Kiểm chứng sau đóng gói: không đường dẫn nào trong .deb được còn dấu
+    // vết jbroot canonical của máy nguồn (preboot/procursus/.jbroot-).
+    NSMutableArray<NSString *> *badEmbedPaths = [NSMutableArray array];
+    for (NSString *path in [foundPaths.allObjects sortedArrayUsingSelector:@selector(compare:)]) {
+        if ([self pathContainsCanonicalJbrootMarker:path]) {
+            [badEmbedPaths addObject:path];
+            TPLog(@"CANH BAO LON: Backup %@: file trong .deb con duong dan canonical cua may nguon: %@ — se cai sai cho!",
+                  package.packageID, path);
+        }
+    }
+    BOOL integrityOK = reader != nil && missing.count == 0 && extra.count == 0 &&
+                       badEmbedPaths.count == 0;
     NSMutableArray<NSDictionary *> *extraFiles = [NSMutableArray array];
     for (NSString *path in [extra.allObjects sortedArrayUsingSelector:@selector(compare:)]) {
         NSString *full = [@"/" stringByAppendingString:path];
@@ -409,6 +559,12 @@
         integrityNote = [NSString stringWithFormat:@"%@ (danh sách gốc %lu file) · %@%@",
                          missingDetail, (unsigned long)expected.count, prefsNote, candidatesNote];
     }
+    if (badEmbedPaths.count > 0) {
+        integrityNote = [NSString stringWithFormat:
+            @"⚠ CẢNH BÁO: %lu file trong .deb còn đường dẫn canonical của máy nguồn (sẽ cài sai chỗ): %@ · %@",
+            (unsigned long)badEmbedPaths.count,
+            [badEmbedPaths componentsJoinedByString:@", "], integrityNote];
+    }
 
     NSDate *now = [NSDate date];
     TPBackupItem *item = [[TPBackupItem alloc] init];
@@ -471,7 +627,7 @@
         @"checkColor": @(item.checkColor),
         @"convertWarnings": convertWarnings ?: @[],
         @"checkDeductions": check.deductions ?: @[],
-        @"appVersion": @"1.2.6",
+        @"appVersion": @"1.2.7",
     };
     NSString *manifestPath = [sessionDirectory stringByAppendingPathComponent:
                               [package.packageID stringByAppendingString:@".manifest.json"]];

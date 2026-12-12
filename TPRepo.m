@@ -214,7 +214,7 @@
                   (unsigned long)(repos.count - before), (unsigned long)repos.count);
         }
     }
-    // 1.2.6: bo tran 100 repo. Anh xac nhan may that co khoang 257 repo
+    // 1.2.7: bo tran 100 repo. Anh xac nhan may that co khoang 257 repo
     // Sileo. Van kiem tra dinh dang nghiem ngat tung dong/stanza o tren,
     // chi bo gioi han so luong. Log tung file + tong de doi chieu.
     [repos sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
@@ -245,7 +245,7 @@
 + (NSData *)jsonDataForRepos:(NSArray<NSDictionary<NSString *, NSString *> *> *)repos {
     NSDictionary *payload = @{
         @"app": @"TweakPacker",
-        @"appVersion": @"1.2.6",
+        @"appVersion": @"1.2.7",
         @"date": @([[NSDate date] timeIntervalSince1970]),
         @"repos": repos ?: @[],
     };
@@ -271,7 +271,7 @@
             writeToFile:[staging stringByAppendingPathComponent:@"repos.txt"]
              atomically:YES encoding:NSUTF8StringEncoding error:nil];
         NSDictionary *manifest = @{
-            @"app": @"TweakPacker", @"appVersion": @"1.2.6",
+            @"app": @"TweakPacker", @"appVersion": @"1.2.7",
             @"kind": @"sileo-repos", @"count": @(repos.count),
             @"date": @([[NSDate date] timeIntervalSince1970]),
         };
@@ -281,12 +281,29 @@
         BOOL ok = [TPArchive zipDirectoryAtPath:staging toPath:path
                                        password:nil error:errorMessage];
         [fm removeItemAtPath:staging error:nil];
-        if (ok) TPLog(@"Da xuat %lu repo ra zip %@", (unsigned long)repos.count, path);
+        // Chi bao thanh cong khi file zip that su nam tren dia va khong rong:
+        // noi goi se chia se dung file nay, bao ok ma file thieu thi bang
+        // chia se hong ma khong ro ly do.
+        BOOL isDirectory = NO;
+        unsigned long long size = [[fm attributesOfItemAtPath:path error:nil] fileSize];
+        ok = ok && [fm fileExistsAtPath:path isDirectory:&isDirectory] &&
+             !isDirectory && size > 0;
+        if (ok) {
+            TPLog(@"Da xuat %lu repo ra zip %@", (unsigned long)repos.count, path);
+        } else if (errorMessage && !*errorMessage) {
+            *errorMessage = [NSString stringWithFormat:
+                @"Không tạo được file zip repo tại:\n%@", path];
+        }
         return ok;
     }
     BOOL ok = [[self exportTextForRepos:repos] writeToFile:path atomically:YES
                                                   encoding:NSUTF8StringEncoding error:nil];
-    if (!ok && errorMessage) *errorMessage = @"Không ghi được file danh sách repo.";
+    BOOL isDirectory = NO;
+    ok = ok && [fm fileExistsAtPath:path isDirectory:&isDirectory] && !isDirectory;
+    if (!ok && errorMessage) {
+        *errorMessage = [NSString stringWithFormat:
+            @"Không ghi được file danh sách repo tại:\n%@", path];
+    }
     if (ok) TPLog(@"Da xuat %lu repo ra txt %@", (unsigned long)repos.count, path);
     return ok;
 }

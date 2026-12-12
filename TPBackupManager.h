@@ -58,6 +58,19 @@
 
 // Thư mục gốc chứa mọi bản backup (= thư mục xuất file của TPDebBuilder).
 + (NSString *)backupRoot;
+// Chuẩn hoá đường dẫn nguồn (prefs/dữ liệu) về dạng trung tính tương đối
+// theo dạng máy: bóc tiền tố jbroot canonical (private/preboot/.../procursus/,
+// .jbroot-XXXX/, /var/jb/), /private/var/mobile -> var/mobile/...;
+// var/mobile/... giữ nguyên. Dùng chung cho nhúng vào .deb và tab Kiểm tra
+// để hai nơi luôn khớp nhau.
++ (NSString *)normalizedNeutralPathForSourcePath:(NSString *)path;
+// Đường dẫn nhúng vào .deb cho một file prefs/dữ liệu theo dạng đích
+// (rootless thêm var/jb/, var/mobile/... giữ nguyên mọi dạng).
++ (NSString *)embedPathForSourcePath:(NSString *)path scheme:(TPScheme)scheme;
+// YES nếu đường dẫn còn chứa dấu vết jbroot canonical của máy nguồn
+// (preboot/, /procursus/, .jbroot-, private/...) — không bao giờ được
+// xuất hiện trong .deb.
++ (BOOL)pathContainsCanonicalJbrootMarker:(NSString *)path;
 // Tạo thư mục cho một đợt backup mới: Backup-yyyyMMdd-HHmmss, trùng thì thêm -2, -3...
 + (NSString *)createSessionDirectory;
 // Tên thư mục đợt mặc định theo ngày giờ (hiện sẵn trong bảng chọn).

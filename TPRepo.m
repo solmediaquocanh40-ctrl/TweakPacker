@@ -214,7 +214,7 @@
                   (unsigned long)(repos.count - before), (unsigned long)repos.count);
         }
     }
-    // 1.2.7: bo tran 100 repo. Anh xac nhan may that co khoang 257 repo
+    // 1.2.8: bo tran 100 repo. Anh xac nhan may that co khoang 257 repo
     // Sileo. Van kiem tra dinh dang nghiem ngat tung dong/stanza o tren,
     // chi bo gioi han so luong. Log tung file + tong de doi chieu.
     [repos sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
@@ -245,7 +245,7 @@
 + (NSData *)jsonDataForRepos:(NSArray<NSDictionary<NSString *, NSString *> *> *)repos {
     NSDictionary *payload = @{
         @"app": @"TweakPacker",
-        @"appVersion": @"1.2.7",
+        @"appVersion": @"1.2.8",
         @"date": @([[NSDate date] timeIntervalSince1970]),
         @"repos": repos ?: @[],
     };
@@ -271,7 +271,7 @@
             writeToFile:[staging stringByAppendingPathComponent:@"repos.txt"]
              atomically:YES encoding:NSUTF8StringEncoding error:nil];
         NSDictionary *manifest = @{
-            @"app": @"TweakPacker", @"appVersion": @"1.2.7",
+            @"app": @"TweakPacker", @"appVersion": @"1.2.8",
             @"kind": @"sileo-repos", @"count": @(repos.count),
             @"date": @([[NSDate date] timeIntervalSince1970]),
         };

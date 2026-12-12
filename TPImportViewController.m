@@ -1687,7 +1687,7 @@
                 (unsigned long)nRoothide, (unsigned long)nRootful,
                 nUnknown > 0 ? [NSString stringWithFormat:@" · %lu chưa rõ dạng", (unsigned long)nUnknown] : @""];
             cell.detailTextLabel.text = [NSString stringWithFormat:
-                @"%lu file đúng dạng — giữ nguyên · %lu file tự convert sang %@ khi restore. File gốc không bị sửa; bản convert là file tạm riêng.",
+                @"%lu file đúng dạng máy này — giữ nguyên · %lu file khác dạng sẽ convert sang %@ chỉ vì restore trên máy này. File gốc không bị sửa; bản convert là file tạm riêng.",
                 (unsigned long)matchCount, (unsigned long)convertCount,
                 [TPSchemeUtil nameForScheme:self.targetScheme]];
         } else {
@@ -1782,7 +1782,7 @@
 }
 
 - (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
-    if (self.items.count > 0 && indexPath.section == 1 && indexPath.row < 2) return 64;
+    // 1.2.8: bo chieu cao co dinh 64 — chu lon (Dynamic Type) bi cat/chen.
     return UITableViewAutomaticDimension;
 }
 

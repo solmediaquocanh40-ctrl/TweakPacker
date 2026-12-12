@@ -627,6 +627,35 @@ static NSString *TPLastPrefsReport = @"";
     for (NSString *path in [self confirmedPrefsPathsForPackage:package]) {
         addFile(path.lastPathComponent, path);
     }
+    // Lop 4 (1.2.8): ung vien do chac cao tu kem, khong bat tick tay tung
+    // tweak khi backup hang loat: ten file chua dung package ID, hoac file
+    // nam trong thu muc rieng mang ten package ID / ten tweak. Ung vien
+    // con lai van chi liet ke de duyet chung ca dot.
+    NSString *pidLower2 = package.packageID.lowercaseString;
+    NSString *lastComp2 = [[pidLower2 componentsSeparatedByString:@"."] lastObject] ?: @"";
+    for (NSString *path in [self prefsIndex]) {
+        if ([seen containsObject:path] || [installedReal containsObject:path]) continue;
+        if ([self isExcludedPrefsPath:path]) continue;
+        NSString *fileLower = path.lastPathComponent.lowercaseString;
+        if (![fileLower hasSuffix:@".plist"]) continue;
+        NSString *baseLower = [fileLower stringByDeletingPathExtension];
+        BOOL otherDomain = NO;
+        for (NSString *domain in domainLower) {
+            if ([baseLower isEqualToString:domain] ||
+                [baseLower hasPrefix:[domain stringByAppendingString:@"."]]) { otherDomain = YES; break; }
+        }
+        if (otherDomain) continue; // da o lop 1/2
+        NSArray<NSString *> *comps = [path.lowercaseString pathComponents];
+        BOOL ownDir = [comps containsObject:pidLower2] ||
+            (lastComp2.length >= 4 && [comps containsObject:lastComp2] &&
+             ![path.lowercaseString containsString:@"/preferences/"]);
+        BOOL nameHasID = pidLower2.length > 0 && [baseLower containsString:pidLower2];
+        if (ownDir || nameHasID) {
+            TPLog(@"Prefs do chac cao tu kem cho %@: %@ (%@)", package.packageID, path,
+                  nameHasID ? @"ten file chua package ID" : @"thu muc rieng cua tweak");
+            addFile(path.lastPathComponent, path);
+        }
+    }
 
     TPLastPrefsReport = [NSString stringWithFormat:
         @"%@; tên miền đúng chính xác: %@ (file khớp mảnh tên chỉ là ứng viên, không tự kèm)",
@@ -712,9 +741,11 @@ static NSString *TPLastPrefsReport = @"";
             }
         }
         if (!hit) continue;
+        // Do chac cao da tu kem o prefsFiles (exactPaths chua chung) nen
+        // khong con xuat hien o day; con lai la mo ho that su.
         [seen addObject:path];
         [results addObject:@{ @"label": file, @"source": path,
-                              @"reason": @"khớp mảnh tên, chưa chắc của tweak này" }];
+                              @"reason": @"khớp mảnh tên, chưa chắc của tweak này — duyệt chung cả đợt hoặc tick ở trang chi tiết" }];
         TPLog(@"Prefs UNG VIEN (khong tu kem) cho %@: %@", package.packageID, path);
     }
     TPLog(@"Prefs ung vien %@: %lu file (chi liet ke, khong tu nhung vao .deb)",

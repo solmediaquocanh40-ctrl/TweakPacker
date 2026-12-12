@@ -32,6 +32,7 @@
 @property (nonatomic, assign) NSInteger checkColor;   // 0 xanh, 1 vàng, 2 đỏ
 @property (nonatomic, copy) NSString *archivePath;    // file .zip chứa đợt này, nếu có
 @property (nonatomic, copy) NSArray<NSDictionary *> *dataBackups; // dữ liệu ngoài prefs
+@property (nonatomic, copy) NSArray<NSDictionary *> *prefsCandidates; // ứng viên prefs chưa kèm (duyệt chung cả đợt)
 @property (nonatomic, copy) NSArray<NSString *> *convertWarnings;
 @property (nonatomic, copy) NSString *sessionRoot;    // thư mục cha chứa đợt backup
 

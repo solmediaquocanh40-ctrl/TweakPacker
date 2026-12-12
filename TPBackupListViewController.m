@@ -712,7 +712,7 @@
             forControlEvents:UIControlEventTouchUpInside];
         [footer addSubview:deleteAll];
         UILabel *note = [[UILabel alloc] initWithFrame:CGRectMake(16, 144, width - 32, 20)];
-        note.text = [NSString stringWithFormat:@"Máy đích: %@ · file lệch dạng tự convert từng file · file gốc không bị sửa",
+        note.text = [NSString stringWithFormat:@"Máy này: %@ · gói khác dạng chỉ convert khi restore trên máy này · file gốc không bị sửa",
                      [TPSchemeUtil nameForScheme:[TPSchemeUtil deviceScheme]]];
         note.font = [UIFont systemFontOfSize:12];
         note.textAlignment = NSTextAlignmentCenter;
@@ -1050,10 +1050,21 @@
         if (entry.installedDone) [detail appendString:@" · Đã cài đủ"];
         TPScheme device = [TPSchemeUtil deviceScheme];
         if (entry.scheme != TPSchemeUnknown && entry.scheme != device) {
-            [detail appendFormat:@"\nLệch dạng máy — sẽ tự convert sang %@ khi restore",
+            // Ghi ro goi dang gi + may nay dang gi; convert chi xay ra neu
+            // restore TREN MAY NAY, khong phai goi bi convert nguoc san.
+            [detail appendFormat:@"\nGói dạng %@ · máy này %@ — đã đúng dạng %@, đem qua máy %@ cài thẳng; chỉ khi restore trên máy này mới tự convert sang %@",
+             [TPSchemeUtil nameForScheme:entry.scheme],
+             [TPSchemeUtil nameForScheme:device],
+             [TPSchemeUtil nameForScheme:entry.scheme],
+             [TPSchemeUtil nameForScheme:entry.scheme],
              [TPSchemeUtil nameForScheme:device]];
         } else if (entry.scheme == device) {
-            [detail appendString:@"\nĐúng dạng máy — giữ nguyên, không convert"];
+            [detail appendFormat:@"\nGói dạng %@ · máy này %@ — đúng dạng máy này, giữ nguyên, không convert",
+             [TPSchemeUtil nameForScheme:entry.scheme],
+             [TPSchemeUtil nameForScheme:device]];
+        } else {
+            [detail appendFormat:@"\nGói chưa rõ dạng · máy này %@",
+             [TPSchemeUtil nameForScheme:device]];
         }
         cell.detailTextLabel.text = [detail copy];
         cell.accessoryView = [TPSchemeUtil accessoryViewForScheme:entry.scheme trailingSymbol:nil];

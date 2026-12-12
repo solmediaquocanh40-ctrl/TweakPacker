@@ -520,7 +520,7 @@
     }
     NSString *candidatesNote = prefsCandidates.count > 0
         ? [NSString stringWithFormat:
-           @" · có %lu file prefs ứng viên khớp mảnh tên (chưa kèm, vào trang chi tiết tweak tick xác nhận nếu đúng của tweak này): %@",
+           @" · có %lu file prefs ứng viên mơ hồ (chưa kèm; duyệt chung cả đợt ở bảng kết quả hoặc tick ở trang chi tiết tweak): %@",
            (unsigned long)prefsCandidates.count,
            [[prefsCandidates valueForKey:@"source"] componentsJoinedByString:@", "]]
         : @"";
@@ -592,6 +592,7 @@
     item.legacy = NO;
     item.scheme = scheme;
     item.convertWarnings = convertWarnings;
+    item.prefsCandidates = prefsCandidates ?: @[];
     item.checkPercent = -1;
     item.checkColor = 1;
 
@@ -627,7 +628,7 @@
         @"checkColor": @(item.checkColor),
         @"convertWarnings": convertWarnings ?: @[],
         @"checkDeductions": check.deductions ?: @[],
-        @"appVersion": @"1.2.7",
+        @"appVersion": @"1.2.8",
     };
     NSString *manifestPath = [sessionDirectory stringByAppendingPathComponent:
                               [package.packageID stringByAppendingString:@".manifest.json"]];

@@ -36,7 +36,7 @@
 - (void)updateSelectionUI;
 - (void)clearSelection;
 - (void)toggleSelectVisible;
-- (void)showBackupResultWithItems:(NSArray<TPBackupItem *> *)items failures:(NSArray<NSString *> *)failures sessionName:(NSString *)sessionName sessionPath:(NSString *)sessionPath;
+- (void)showBackupResultWithItems:(NSArray<TPBackupItem *> *)items failures:(NSArray<NSString *> *)failures sessionName:(NSString *)sessionName sessionPath:(NSString *)sessionPath packages:(NSArray<TPPackage *> *)packages;
 - (void)backupSelected;
 - (void)backupAllTweaks;
 - (void)exportReport;
@@ -48,6 +48,140 @@
 - (void)showDetailForPackage:(TPPackage *)package;
 - (void)handleLongPress:(UILongPressGestureRecognizer *)gesture;
 
+@end
+
+
+// 1.2.8: duyet ung vien prefs chung CA DOT backup — khong tick tay tung
+// tweak khi backup ca tram tweak. Xac nhan tat ca / bo qua tat ca / tick
+// tung file; xac nhan duoc luu, lan backup sau tu kem theo.
+@interface TPBatchCandidatesViewController : UITableViewController
+@property (nonatomic, copy) NSArray<NSDictionary *> *rows; // {package, candidate}
+- (instancetype)initWithRows:(NSArray<NSDictionary *> *)rows;
+@end
+@implementation TPBatchCandidatesViewController
+- (instancetype)initWithRows:(NSArray<NSDictionary *> *)rows {
+    self = [super initWithStyle:UITableViewStyleInsetGrouped];
+    if (self) { self.rows = rows; self.title = @"Ứng viên prefs cả đợt"; }
+    return self;
+}
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.tableView.estimatedRowHeight = 72;
+    self.tableView.rowHeight = UITableViewAutomaticDimension;
+    self.navigationItem.rightBarButtonItem =
+        [[UIBarButtonItem alloc] initWithTitle:@"Xong" style:UIBarButtonItemStyleDone
+                                        target:self action:@selector(doneTapped)];
+}
+- (void)doneTapped { [self dismissViewControllerAnimated:YES completion:nil]; }
+- (void)confirmAll {
+    for (NSDictionary *row in self.rows)
+        [TPDpkg setPrefsCandidate:row[@"candidate"][@"source"] confirmed:YES forPackage:row[@"package"]];
+    [self.tableView reloadData];
+}
+- (void)skipAll {
+    for (NSDictionary *row in self.rows)
+        [TPDpkg setPrefsCandidate:row[@"candidate"][@"source"] confirmed:NO forPackage:row[@"package"]];
+    [self.tableView reloadData];
+}
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 2; }
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    return section == 0 ? 2 : (NSInteger)self.rows.count;
+}
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+    return section == 0 ? @"Duyệt một lần cho cả đợt"
+        : [NSString stringWithFormat:@"%lu file mơ hồ — tick file đúng của tweak, xác nhận lưu cho lần backup sau",
+           (unsigned long)self.rows.count];
+}
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"BatchCand"];
+    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle
+                                             reuseIdentifier:@"BatchCand"];
+    cell.textLabel.numberOfLines = 0;
+    cell.detailTextLabel.numberOfLines = 0;
+    if (indexPath.section == 0) {
+        cell.textLabel.text = indexPath.row == 0 ? @"Xác nhận tất cả" : @"Bỏ qua tất cả";
+        cell.textLabel.textColor = indexPath.row == 0 ? [UIColor systemBlueColor] : [UIColor systemRedColor];
+        cell.detailTextLabel.text = indexPath.row == 0
+            ? @"Kèm mọi file dưới đây từ lần backup sau" : @"Không kèm file nào dưới đây";
+        return cell;
+    }
+    NSDictionary *row = self.rows[(NSUInteger)indexPath.row];
+    TPPackage *package = row[@"package"];
+    NSDictionary *candidate = row[@"candidate"];
+    BOOL confirmed = [TPDpkg isPrefsCandidateConfirmed:candidate[@"source"] forPackage:package];
+    cell.textLabel.text = [NSString stringWithFormat:@"%@ %@ — %@",
+                           confirmed ? @"☑" : @"☐", package.displayName,
+                           candidate[@"label"] ?: [candidate[@"source"] lastPathComponent]];
+    cell.textLabel.textColor = [UIColor labelColor];
+    cell.detailTextLabel.text = [NSString stringWithFormat:@"%@\n%@",
+                                 candidate[@"source"] ?: @"", candidate[@"reason"] ?: @""];
+    return cell;
+}
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if (indexPath.section == 0) {
+        if (indexPath.row == 0) [self confirmAll]; else [self skipAll];
+        return;
+    }
+    NSDictionary *row = self.rows[(NSUInteger)indexPath.row];
+    NSString *path = row[@"candidate"][@"source"];
+    BOOL confirmed = [TPDpkg isPrefsCandidateConfirmed:path forPackage:row[@"package"]];
+    [TPDpkg setPrefsCandidate:path confirmed:!confirmed forPackage:row[@"package"]];
+    [tableView reloadRowsAtIndexPaths:@[indexPath] withRowAnimation:UITableViewRowAnimationNone];
+}
+@end
+
+// Danh sach tung tweak cua dot backup: bam vao mo trang chi tiet tweak do
+// (xem file thieu/thua/ung vien prefs cua rieng tweak).
+@interface TPBatchItemsViewController : UITableViewController
+@property (nonatomic, copy) NSArray<TPBackupItem *> *items;
+@property (nonatomic, copy) NSArray<TPPackage *> *packages;
+- (instancetype)initWithItems:(NSArray<TPBackupItem *> *)items packages:(NSArray<TPPackage *> *)packages;
+@end
+@implementation TPBatchItemsViewController
+- (instancetype)initWithItems:(NSArray<TPBackupItem *> *)items packages:(NSArray<TPPackage *> *)packages {
+    self = [super initWithStyle:UITableViewStyleInsetGrouped];
+    if (self) { self.items = items; self.packages = packages; self.title = @"Từng tweak trong đợt"; }
+    return self;
+}
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.tableView.estimatedRowHeight = 72;
+    self.tableView.rowHeight = UITableViewAutomaticDimension;
+    self.navigationItem.rightBarButtonItem =
+        [[UIBarButtonItem alloc] initWithTitle:@"Xong" style:UIBarButtonItemStyleDone
+                                        target:self action:@selector(doneTapped)];
+}
+- (void)doneTapped { [self dismissViewControllerAnimated:YES completion:nil]; }
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    return (NSInteger)self.items.count;
+}
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"BatchItem"];
+    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle
+                                             reuseIdentifier:@"BatchItem"];
+    cell.textLabel.numberOfLines = 0;
+    cell.detailTextLabel.numberOfLines = 0;
+    TPBackupItem *item = self.items[(NSUInteger)indexPath.row];
+    NSString *colorMark = item.checkColor == 0 ? @"● Xanh" : (item.checkColor == 2 ? @"● Đỏ" : @"● Vàng");
+    cell.textLabel.text = [NSString stringWithFormat:@"%@ %@ — %ld%% (%@)",
+                           item.displayName, item.version, (long)item.checkPercent, colorMark];
+    cell.detailTextLabel.text = [NSString stringWithFormat:@"%@\nBấm để xem chi tiết / file thiếu của tweak này ›",
+                                 item.integrityNote ?: @""];
+    cell.accessoryView = [TPSchemeUtil accessoryViewForScheme:item.scheme trailingSymbol:@"›"];
+    return cell;
+}
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    TPBackupItem *item = self.items[(NSUInteger)indexPath.row];
+    for (TPPackage *package in self.packages) {
+        if ([package.packageID isEqualToString:item.packageID]) {
+            TPDetailViewController *vc = [[TPDetailViewController alloc] initWithPackage:package];
+            [self.navigationController pushViewController:vc animated:YES];
+            return;
+        }
+    }
+}
 @end
 
 @implementation TPPackageListViewController
@@ -479,12 +613,12 @@
             TPVaultRememberDirectory(options.saveRoot);
             [self showBackupResultWithItems:[items copy] failures:[failures copy]
                                 sessionName:zipPath ? zipPath.lastPathComponent : session.lastPathComponent
-                                sessionPath:zipPath ?: session];
+                                sessionPath:zipPath ?: session packages:targets];
         });
     });
 }
 
-- (void)showBackupResultWithItems:(NSArray<TPBackupItem *> *)items failures:(NSArray<NSString *> *)failures sessionName:(NSString *)sessionName sessionPath:(NSString *)sessionPath {
+- (void)showBackupResultWithItems:(NSArray<TPBackupItem *> *)items failures:(NSArray<NSString *> *)failures sessionName:(NSString *)sessionName sessionPath:(NSString *)sessionPath packages:(NSArray<TPPackage *> *)packages {
     [UIApplication sharedApplication].idleTimerDisabled = NO;
     {
         UNMutableNotificationContent *content = [[UNMutableNotificationContent alloc] init];
@@ -549,6 +683,43 @@
             NSString *sessionDir = sessionPath;
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                 [TPOpenFolder presentFromViewController:self path:sessionDir anchorView:nil];
+            });
+        }]];
+    }
+    if (items.count > 0) {
+        NSMutableArray<NSDictionary *> *candidateRows = [NSMutableArray array];
+        for (TPBackupItem *item in items) {
+            TPPackage *match = nil;
+            for (TPPackage *package in packages) {
+                if ([package.packageID isEqualToString:item.packageID]) { match = package; break; }
+            }
+            if (!match) continue;
+            for (NSDictionary *candidate in item.prefsCandidates ?: @[]) {
+                [candidateRows addObject:@{ @"package": match, @"candidate": candidate }];
+            }
+        }
+        if (candidateRows.count > 0) {
+            [alert addAction:[UIAlertAction
+                actionWithTitle:[NSString stringWithFormat:@"Duyệt ứng viên prefs cả đợt (%lu)",
+                                 (unsigned long)candidateRows.count]
+                style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+                TPBatchCandidatesViewController *vc =
+                    [[TPBatchCandidatesViewController alloc] initWithRows:[candidateRows copy]];
+                UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)),
+                               dispatch_get_main_queue(), ^{
+                    [self presentViewController:nav animated:YES completion:nil];
+                });
+            }]];
+        }
+        [alert addAction:[UIAlertAction actionWithTitle:@"Xem từng tweak / file thiếu"
+            style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            TPBatchItemsViewController *vc =
+                [[TPBatchItemsViewController alloc] initWithItems:items packages:packages];
+            UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                [self presentViewController:nav animated:YES completion:nil];
             });
         }]];
     }

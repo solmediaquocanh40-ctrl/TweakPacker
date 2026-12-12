@@ -13,11 +13,13 @@
 }
 
 + (TPScheme)deviceScheme {
-    if ([TPDpkg jbPrefix].length == 0) return TPSchemeRootful;
-    // Roothide để lại dấu vết riêng trong jbroot; không thấy thì coi là rootless.
+    NSString *prefix = [TPDpkg jbPrefix];
+    if (prefix.length == 0) return TPSchemeRootful;
+    // jbroot duong dan ngau nhien (khac /var/jb) = roothide (Relaxin).
+    if (![prefix isEqualToString:@"/var/jb"]) return TPSchemeRoothide;
     NSArray<NSString *> *roothideMarks = @[
-        @"/var/jb/usr/lib/libroothide.dylib",
-        @"/var/jb/.roothide",
+        [prefix stringByAppendingString:@"/usr/lib/libroothide.dylib"],
+        [prefix stringByAppendingString:@"/.roothide"],
         @"/.jbroot",
     ];
     for (NSString *mark in roothideMarks) {

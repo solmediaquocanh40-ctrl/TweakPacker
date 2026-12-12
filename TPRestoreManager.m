@@ -674,7 +674,12 @@ static BOOL TPWriteDataToDestination(NSData *data, NSString *dest, unsigned int 
         }
     }
     // Dự phòng: sbreload nếu máy có.
-    for (NSString *candidate in @[@"/var/jb/usr/bin/sbreload", @"/usr/bin/sbreload"]) {
+    NSMutableArray<NSString *> *sbreloadCandidates = [NSMutableArray array];
+    if ([TPDpkg jbPrefix].length > 0) {
+        [sbreloadCandidates addObject:[[TPDpkg jbPrefix] stringByAppendingString:@"/usr/bin/sbreload"]];
+    }
+    [sbreloadCandidates addObjectsFromArray:@[@"/var/jb/usr/bin/sbreload", @"/usr/bin/sbreload"]];
+    for (NSString *candidate in sbreloadCandidates) {
         if (![TPDpkg pathExistsAt:candidate]) continue;
         pid_t pid = 0;
         const char *path = [candidate fileSystemRepresentation];

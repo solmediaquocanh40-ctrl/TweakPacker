@@ -1,5 +1,6 @@
 #import "TPPackageListViewController.h"
 #import "TPDpkg.h"
+#import "TPHelperClient.h"
 #import "TPDebBuilder.h"
 #import "TPBackupManager.h"
 #import "TPDetailViewController.h"
@@ -107,7 +108,11 @@
 
     [self rebuildVisible];
     [self updateSelectionUI];
-    TPLog(@"TweakPacker mo len. Tien to jb: '%@'", [TPDpkg jbPrefix]);
+    TPLog(@"TweakPacker mo len. Dang may: %@, jbroot: '%@', dpkg status: %@, helper: %@",
+          [TPSchemeUtil nameForScheme:[TPSchemeUtil deviceScheme]],
+          [TPDpkg jbPrefix],
+          [[TPDpkg jbPrefix] stringByAppendingString:@"/Library/dpkg/status"],
+          [TPHelperClient helperPath] ?: @"(chua thay)");
 
     NSDate *launchStart = [NSDate date];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{

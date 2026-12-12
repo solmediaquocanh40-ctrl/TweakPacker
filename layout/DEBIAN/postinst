@@ -1,27 +1,52 @@
 #!/bin/sh
-# TweakPacker postinst: đặt helper root (chown root + setuid) và đăng ký icon app.
-# Chạy được cả rootful (/usr/libexec), rootless và roothide (/var/jb/usr/libexec).
+# TweakPacker postinst: dat helper root (chown root + setuid) va dang ky icon app.
+# Chay duoc ca 3 dang may: rootful (/), rootless (/var/jb),
+# roothide Relaxin (jbroot duong dan ngau nhien, do bang lenh jbroot/env).
 
-for helper in /var/jb/usr/libexec/tweakpacker-helper /usr/libexec/tweakpacker-helper; do
+ROOTS=""
+# 1) Lenh jbroot cua roothide in ra duong dan jbroot that.
+if command -v jbroot >/dev/null 2>&1; then
+    JB="$(jbroot 2>/dev/null)"
+    [ -n "$JB" ] && ROOTS="$ROOTS $JB"
+fi
+# 2) Bien moi truong neu dpkg/jailbreak dat san.
+[ -n "$JBROOT" ] && ROOTS="$ROOTS $JBROOT"
+[ -n "$DPKG_ROOT" ] && ROOTS="$ROOTS $DPKG_ROOT"
+# 3) Duong dan quen thuoc: rootless (rootful xu ly rieng ben duoi).
+ROOTS="$ROOTS /var/jb"
+
+for root in $ROOTS; do
+    helper="$root/usr/libexec/tweakpacker-helper"
     if [ -f "$helper" ]; then
         chown 0:0 "$helper" 2>/dev/null
         chmod 4755 "$helper" 2>/dev/null
         echo "TweakPacker: helper root tai $helper"
     fi
 done
+# Rootful: helper nam thang o /usr/libexec.
+if [ -f /usr/libexec/tweakpacker-helper ]; then
+    chown 0:0 /usr/libexec/tweakpacker-helper 2>/dev/null
+    chmod 4755 /usr/libexec/tweakpacker-helper 2>/dev/null
+    echo "TweakPacker: helper root tai /usr/libexec/tweakpacker-helper"
+fi
 
-# Đăng ký icon app ra màn hình chính; -p cho từng app, dự phòng -a toàn bộ.
+# Dang ky icon app ra man hinh chinh; -p cho tung app, du phong -a toan bo.
 UICACHE=""
-for candidate in /var/jb/usr/bin/uicache /usr/bin/uicache; do
-    if [ -x "$candidate" ]; then UICACHE="$candidate"; break; fi
+for root in $ROOTS; do
+    if [ -x "$root/usr/bin/uicache" ]; then UICACHE="$root/usr/bin/uicache"; break; fi
 done
+[ -z "$UICACHE" ] && [ -x /usr/bin/uicache ] && UICACHE=/usr/bin/uicache
 if [ -n "$UICACHE" ]; then
     DONE=0
-    for app in /var/jb/Applications/TweakPacker.app /Applications/TweakPacker.app; do
+    for root in $ROOTS; do
+        app="$root/Applications/TweakPacker.app"
         if [ -d "$app" ]; then
             "$UICACHE" -p "$app" && DONE=1
         fi
     done
+    if [ -d /Applications/TweakPacker.app ]; then
+        "$UICACHE" -p /Applications/TweakPacker.app && DONE=1
+    fi
     if [ "$DONE" = "0" ]; then
         "$UICACHE" -a
     fi

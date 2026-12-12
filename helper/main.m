@@ -16,8 +16,58 @@
 #include <dirent.h>
 #include <limits.h>
 #include <sys/wait.h>
+#include <mach-o/dyld.h>
 
 extern char **environ;
+
+// jbroot suy tu duong dan helper: <jbroot>/usr/libexec/tweakpacker-helper
+// (rootless /var/jb, roothide duong dan ngau nhien, rootful "").
+static NSString *TPJBRoot(void) {
+    static NSString *root = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        root = @"";
+        char buffer[PATH_MAX];
+        uint32_t size = sizeof(buffer);
+        if (_NSGetExecutablePath(buffer, &size) == 0) {
+            NSString *exe = [NSString stringWithUTF8String:buffer];
+            NSString *candidate = [[[exe stringByDeletingLastPathComponent]
+                                    stringByDeletingLastPathComponent]
+                                   stringByDeletingLastPathComponent];
+            struct stat st;
+            NSString *status = [candidate stringByAppendingString:@"/Library/dpkg/status"];
+            if (candidate.length > 1 &&
+                lstat([status fileSystemRepresentation], &st) == 0) {
+                root = candidate;
+            }
+        }
+        if (root.length == 0) {
+            struct stat st;
+            if (lstat("/var/jb/Library/dpkg/status", &st) == 0) root = @"/var/jb";
+        }
+    });
+    return root;
+}
+
+static NSArray<NSString *> *TPToolCandidates(NSString *name) {
+    NSMutableArray<NSString *> *list = [NSMutableArray array];
+    NSString *root = TPJBRoot();
+    if (root.length > 0) {
+        [list addObject:[root stringByAppendingFormat:@"/usr/bin/%@", name]];
+        [list addObject:[root stringByAppendingFormat:@"/bin/%@", name]];
+    }
+    [list addObject:[@"/var/jb/usr/bin/" stringByAppendingString:name]];
+    [list addObject:[@"/usr/bin/" stringByAppendingString:name]];
+    [list addObject:[@"/bin/" stringByAppendingString:name]];
+    return [list copy];
+}
+
+static NSString *TPFindTool(NSString *name) {
+    for (NSString *candidate in TPToolCandidates(name)) {
+        if (access([candidate fileSystemRepresentation], X_OK) == 0) return candidate;
+    }
+    return nil;
+}
 
 static void TPHelperLog(NSString *format, ...) NS_FORMAT_FUNCTION(1, 2);
 static void TPHelperLog(NSString *format, ...) {
@@ -208,8 +258,7 @@ static int TPCmdRunScript(NSArray<NSString *> *args) {
     // Script maintainer thường có shebang; chạy trực tiếp, lỗi exec thì qua /bin/sh.
     int code = TPRunProgram(script, @[argument]);
     if (code == 126) {
-        NSString *shell = @"/bin/sh";
-        if (access("/var/jb/bin/sh", X_OK) == 0) shell = @"/var/jb/bin/sh";
+        NSString *shell = TPFindTool(@"sh") ?: @"/bin/sh";
         code = TPRunProgram(shell, @[script, argument]);
     }
     TPHelperLog(@"run-script %@ %@ xong, ma %d", script, argument, code);
@@ -217,10 +266,7 @@ static int TPCmdRunScript(NSArray<NSString *> *args) {
 }
 
 static int TPCmdUICache(NSArray<NSString *> *args) {
-    NSString *uicache = nil;
-    for (NSString *candidate in @[@"/var/jb/usr/bin/uicache", @"/usr/bin/uicache"]) {
-        if (access([candidate fileSystemRepresentation], X_OK) == 0) { uicache = candidate; break; }
-    }
+    NSString *uicache = TPFindTool(@"uicache");
     if (!uicache) { fprintf(stderr, "Khong thay uicache\n"); return 1; }
     int code = 1;
     if (args.count >= 2 && TPValidPath(args[1])) {
@@ -236,10 +282,7 @@ static int TPCmdUICache(NSArray<NSString *> *args) {
 
 static int TPCmdFlushPrefs(void) {
     // cfprefsd giữ cache prefs trong RAM; giết nó để lần đọc sau lấy file mới.
-    NSString *killall = nil;
-    for (NSString *candidate in @[@"/var/jb/usr/bin/killall", @"/usr/bin/killall"]) {
-        if (access([candidate fileSystemRepresentation], X_OK) == 0) { killall = candidate; break; }
-    }
+    NSString *killall = TPFindTool(@"killall");
     int code = 1;
     if (killall) code = TPRunProgram(killall, @[@"-9", @"cfprefsd"]);
     TPHelperLog(@"flush-prefs (killall cfprefsd) -> %d", code);
@@ -293,10 +336,14 @@ static int TPCmdSearch(NSArray<NSString *> *args) {
     if (fileName.length == 0 || [fileName containsString:@"/"] || maxResults == 0 || maxResults > 200) return 2;
     // Quet toan may: moi vung du lieu nguoi dung + jbroot. Bo qua snapshot/he thong
     // nang trong TPSearchRecursive, gioi han do sau + so ket qua + thoi gian.
-    NSArray<NSString *> *roots = @[
+    NSMutableArray<NSString *> *roots = [NSMutableArray array];
+    // jbroot roothide nam duoi /private/preboot (vung bi bo qua khi quet tu goc)
+    // nen phai quet thang tu jbroot da do duoc.
+    if (TPJBRoot().length > 0) [roots addObject:TPJBRoot()];
+    [roots addObjectsFromArray:@[
         @"/var/mobile", @"/var/jb", @"/var/containers", @"/var/root",
         @"/Library", @"/private/var/mobile", @"/private/var/containers",
-    ];
+    ]];
     NSMutableArray<NSString *> *results = [NSMutableArray array];
     TPSearchDeadline = [NSDate date].timeIntervalSince1970 + 25.0; // tran 25 giay/lan tim
     for (NSString *root in roots) {
@@ -322,10 +369,7 @@ static int TPCmdDpkgRemove(NSArray<NSString *> *args) {
         fprintf(stderr, "Ma goi khong hop le\n");
         return 2;
     }
-    NSString *dpkg = nil;
-    for (NSString *candidate in @[@"/var/jb/usr/bin/dpkg", @"/usr/bin/dpkg"]) {
-        if (access([candidate fileSystemRepresentation], X_OK) == 0) { dpkg = candidate; break; }
-    }
+    NSString *dpkg = TPFindTool(@"dpkg");
     if (!dpkg) { fprintf(stderr, "Khong thay dpkg\n"); return 1; }
     TPHelperLog(@"dpkg-remove %@", packageID);
     pid_t pid = 0;

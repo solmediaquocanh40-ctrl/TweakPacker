@@ -1,5 +1,6 @@
 #import "TPDebReader.h"
 #import "TPLog.h"
+#import "TPDpkg.h"
 #import <zlib.h>
 #include <spawn.h>
 #include <unistd.h>
@@ -271,7 +272,13 @@ static NSDictionary<NSString *, NSData *> *TPParseAr(NSData *data, NSError **err
 
 - (NSData *)decompressMember:(NSData *)member toolName:(NSString *)toolName arguments:(NSArray<NSString *> *)arguments {
     NSString *tool = nil;
-    for (NSString *dir in @[@"/var/jb/usr/bin", @"/usr/bin", @"/var/jb/bin", @"/bin"]) {
+    NSMutableArray<NSString *> *toolDirs = [NSMutableArray array];
+    if ([TPDpkg jbPrefix].length > 0) {
+        [toolDirs addObject:[[TPDpkg jbPrefix] stringByAppendingString:@"/usr/bin"]];
+        [toolDirs addObject:[[TPDpkg jbPrefix] stringByAppendingString:@"/bin"]];
+    }
+    [toolDirs addObjectsFromArray:@[@"/var/jb/usr/bin", @"/usr/bin", @"/var/jb/bin", @"/bin"]];
+    for (NSString *dir in toolDirs) {
         NSString *candidate = [dir stringByAppendingPathComponent:toolName];
         if (access([candidate fileSystemRepresentation], X_OK) == 0) { tool = candidate; break; }
     }

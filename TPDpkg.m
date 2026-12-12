@@ -2,6 +2,7 @@
 #import "TPLog.h"
 #import "TPHelperClient.h"
 #include <sys/stat.h>
+#include <stdlib.h>
 
 @implementation TPPackage
 @end
@@ -19,10 +20,40 @@
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
         struct stat st;
-        if (lstat("/var/jb/Library/dpkg/status", &st) == 0) {
-            prefix = @"/var/jb";
-        } else {
-            prefix = @"";
+        prefix = @"";
+        // 1) Suy jbroot tu duong dan app: <jbroot>/Applications/TweakPacker.app
+        //    (rootless: /var/jb, roothide Relaxin: duong dan ngau nhien,
+        //     rootful: /Applications -> ung vien "/" -> coi la rootful "").
+        NSMutableArray<NSString *> *candidates = [NSMutableArray array];
+        NSString *bundlePath = [NSBundle mainBundle].bundlePath;
+        if (bundlePath.length > 0) {
+            NSString *root = [[bundlePath stringByDeletingLastPathComponent]
+                              stringByDeletingLastPathComponent];
+            if (root.length > 1) [candidates addObject:root];
+        }
+        NSString *exePath = [NSBundle mainBundle].executablePath;
+        if (exePath.length > 0) {
+            NSString *root = [[[exePath stringByDeletingLastPathComponent]
+                               stringByDeletingLastPathComponent]
+                              stringByDeletingLastPathComponent];
+            if (root.length > 1 && ![candidates containsObject:root]) {
+                [candidates addObject:root];
+            }
+        }
+        const char *envRoot = getenv("JBROOT");
+        if (envRoot && envRoot[0] == '/') {
+            NSString *root = [NSString stringWithUTF8String:envRoot];
+            if (root.length > 1 && ![candidates containsObject:root]) {
+                [candidates addObject:root];
+            }
+        }
+        [candidates addObject:@"/var/jb"];
+        for (NSString *candidate in candidates) {
+            NSString *status = [candidate stringByAppendingString:@"/Library/dpkg/status"];
+            if (lstat([status fileSystemRepresentation], &st) == 0) {
+                prefix = candidate;
+                break;
+            }
         }
     });
     return prefix;

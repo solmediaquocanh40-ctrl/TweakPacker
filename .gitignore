@@ -1,3 +1,4 @@
 packages/
 .theos/
 *.deb
+build-out*/

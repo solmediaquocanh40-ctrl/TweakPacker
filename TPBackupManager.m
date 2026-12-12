@@ -44,7 +44,7 @@
     options.zipFormat = NO;
     options.zipPassword = @"";
     options.includePrefs = YES;
-    options.includeData = NO;
+    options.includeData = YES;
     options.includeRepo = [TPRepo includeInBackupZip];
     return options;
 }

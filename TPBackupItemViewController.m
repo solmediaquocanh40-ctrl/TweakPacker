@@ -255,7 +255,7 @@
             [alert addAction:[UIAlertAction actionWithTitle:@"Để sau" style:UIAlertActionStyleDefault handler:nil]];
             [alert addAction:[UIAlertAction actionWithTitle:@"Respring ngay" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
                 if (![TPRestoreManager attemptRespring]) {
-                    [self showOKAlertWithTitle:@"Chưa respring tự động được" message:@"App không gửi được lệnh respring trên máy này — anh respring bằng app Dopamine hoặc trong Control Center giúp em nhé."];
+                    [self showOKAlertWithTitle:@"Chưa respring tự động được" message:@"App không gửi được lệnh respring trên máy này — hãy respring bằng ứng dụng jailbreak hoặc trong Control Center."];
                 }
             }]];
             [self presentViewController:alert animated:YES completion:nil];

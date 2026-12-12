@@ -73,7 +73,7 @@
     self.prefsSwitch = [[UISwitch alloc] init];
     self.prefsSwitch.on = YES;
     self.dataSwitch = [[UISwitch alloc] init];
-    self.dataSwitch.on = NO;
+    self.dataSwitch.on = YES;
     self.repoSwitch = [[UISwitch alloc] init];
     self.repoSwitch.on = [TPRepo includeInBackupZip];
 }

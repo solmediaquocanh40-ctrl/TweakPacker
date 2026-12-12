@@ -111,7 +111,7 @@
     NSMutableArray<NSDictionary *> *missing = [NSMutableArray array];
     NSMutableArray<NSString *> *warnings = [NSMutableArray array];
     BOOL critical = NO;
-    NSInteger score = 100;
+    __block NSInteger score = 100;
     NSMutableArray<NSDictionary *> *deductions = [NSMutableArray array];
     void (^deduct)(NSInteger, NSString *) = ^(NSInteger points, NSString *reason) {
         score -= points;

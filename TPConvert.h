@@ -31,6 +31,19 @@ NS_ASSUME_NONNULL_BEGIN
 + (NSData *)rewriteTextData:(NSData *)data fromScheme:(TPScheme)from toScheme:(TPScheme)to;
 // File text can viet lai duong dan khi convert (theo duoi file/duong dan).
 + (BOOL)isRewritableTextPath:(NSString *)path;
+// Viet lai install name/rpath trong Mach-O theo dang dich (ky thuat hoc tu
+// RootHide Patcher/Derootifier: /var/jb/... -> @loader_path/.jbroot/...).
+// Tra du lieu moi; modified=YES neu co sua (can ky lai). Canh bao gom ten binary.
++ (NSData *)patchMachOData:(NSData *)data
+                  fileName:(NSString *)fileName
+                fromScheme:(TPScheme)from
+                  toScheme:(TPScheme)to
+                  modified:(BOOL *)outModified
+                  warnings:(NSMutableArray<NSString *> *)warnings;
+// Canh bao patch binary cua dot backup gan nhat (builder gom, backup manager lay).
++ (void)resetPatchWarnings;
++ (NSArray<NSString *> *)takePatchWarnings;
++ (void)notePatchWarnings:(NSArray<NSString *> *)warnings;
 
 @end
 

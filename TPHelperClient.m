@@ -251,4 +251,14 @@ extern char **environ;
     return code == 0;
 }
 
+
++ (BOOL)resignMachOAtPath:(NSString *)path output:(NSString **)outOutput {
+    int code = [self runCommand:@[@"resign", path ?: @""] output:outOutput];
+    if (code != 0) {
+        TPLog(@"Helper resign loi %d: %@ (%@)", code, path,
+              outOutput ? (*outOutput ?: @"") : @"");
+    }
+    return code == 0;
+}
+
 @end

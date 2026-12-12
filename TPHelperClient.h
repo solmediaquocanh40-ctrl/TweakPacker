@@ -56,6 +56,9 @@ NS_ASSUME_NONNULL_BEGIN
 // filePath: file tam moi dong "deb <url> ./". Output: "added=X duplicate=Y failed=Z".
 + (BOOL)installSourcesFromFile:(NSString *)filePath
                         output:(NSString * _Nullable * _Nullable)outOutput;
+// Ky lai Mach-O bang ldid tren may (sau khi va install name/rpath).
++ (BOOL)resignMachOAtPath:(NSString *)path
+                   output:(NSString * _Nullable * _Nullable)outOutput;
 
 @end
 

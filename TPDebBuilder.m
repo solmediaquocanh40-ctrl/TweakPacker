@@ -368,6 +368,18 @@ static void TPArAppendMember(NSMutableData *archive, NSString *name, NSData *con
                                           fromScheme:[TPSchemeUtil deviceScheme]
                                             toScheme:scheme];
             }
+            // Va install name/rpath trong Mach-O + ky lai (RootHide Patcher style).
+            if (scheme != [TPSchemeUtil deviceScheme]) {
+                NSMutableArray<NSString *> *patchWarnings = [NSMutableArray array];
+                BOOL modified = NO;
+                content = [TPConvert patchMachOData:content
+                                           fileName:debPath.lastPathComponent
+                                         fromScheme:[TPSchemeUtil deviceScheme]
+                                           toScheme:scheme
+                                           modified:&modified
+                                           warnings:patchWarnings];
+                if (patchWarnings.count > 0) [TPConvert notePatchWarnings:patchWarnings];
+            }
             [dataTar addEntryWithName:debPath mode:mode type:'0' linkName:nil fileData:content mtime:(long long)st.st_mtime];
             packed++;
         } else {

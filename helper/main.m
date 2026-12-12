@@ -523,6 +523,23 @@ static int TPCmdAddSources(NSArray<NSString *> *args) {
     return 0;
 }
 
+
+// Ky lai Mach-O sau khi va duong dan thu vien (ldid, nhu RootHide Patcher).
+static int TPCmdResign(NSArray<NSString *> *args) {
+    if (args.count < 2) return 2;
+    NSString *path = args[1];
+    if (!TPValidPath(path)) return 2;
+    NSString *ldid = TPFindTool(@"ldid");
+    if (!ldid) {
+        fprintf(stderr, "Khong thay ldid tren may (cai goi ldid tu Sileo)\n");
+        return 3;
+    }
+    int code = TPRunProgram(ldid, @[@"-Hsha256", @"-S", path]);
+    TPHelperLog(@"resign %@ -> %d", path.lastPathComponent, code);
+    if (code != 0) fprintf(stderr, "ldid ky lai that bai, ma %d\n", code);
+    return code;
+}
+
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
         // Setuid root: nâng euid lên 0 thật sự để ghi được vùng hệ thống.
@@ -565,6 +582,7 @@ int main(int argc, const char *argv[]) {
         if ([command isEqualToString:@"dpkg-remove"]) return TPCmdDpkgRemove(args);
         if ([command isEqualToString:@"index-prefs"]) return TPCmdIndexPrefs();
         if ([command isEqualToString:@"add-sources"]) return TPCmdAddSources(args);
+        if ([command isEqualToString:@"resign"]) return TPCmdResign(args);
         fprintf(stderr, "Lenh khong duoc phep: %s\n", command.UTF8String);
         return 2;
     }

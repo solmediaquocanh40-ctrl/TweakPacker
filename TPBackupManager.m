@@ -252,6 +252,7 @@
     }
 
     // 2) Đóng gói .deb theo dạng đích, prefs/dữ liệu đã nhúng sẵn.
+    [TPConvert resetPatchWarnings];
     if (progress) progress(@"Đang đóng gói .deb…", 0.4f);
     NSUInteger packed = 0;
     NSUInteger skipped = 0;
@@ -270,7 +271,15 @@
     // Đổi tên file .deb gắn hậu tố dạng máy khi convert khác dạng máy hiện tại.
     NSArray<NSString *> *convertWarnings = @[];
     if (scheme != [TPSchemeUtil deviceScheme]) {
-        convertWarnings = [TPConvert convertWarningsForDebAtPath:debPath toScheme:scheme];
+        NSMutableArray<NSString *> *merged =
+            [[TPConvert convertWarningsForDebAtPath:debPath toScheme:scheme] mutableCopy];
+        for (NSString *warning in [TPConvert takePatchWarnings]) {
+            if (![merged containsObject:warning]) [merged addObject:warning];
+        }
+        convertWarnings = [merged copy];
+        for (NSString *warning in convertWarnings) {
+            TPLog(@"Canh bao convert %@: %@", package.packageID, warning);
+        }
         NSString *suffix = [NSString stringWithFormat:@"-%@.deb", [TPSchemeUtil nameForScheme:scheme].lowercaseString];
         NSString *renamed = [[debPath stringByDeletingPathExtension] stringByAppendingString:suffix];
         if (![TPDpkg pathExistsAt:renamed] &&

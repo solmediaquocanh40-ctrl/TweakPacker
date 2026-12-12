@@ -4,6 +4,7 @@
 #import "TPLog.h"
 #import "TPDpkg.h"
 #include <string.h>
+#import "TPHelperClient.h"
 
 @implementation TPConvert
 
@@ -90,15 +91,6 @@
                 @"%@ chỉ có lát arm64e — máy Rootless cần arm64, tweak có thể không nạp được.",
                 entry.path.lastPathComponent]];
         }
-        // Đường dẫn cứng /var/jb trong binary: đóng gói lại không sửa được.
-        if (scheme != TPSchemeRootless) {
-            NSData *needle = [@"/var/jb/" dataUsingEncoding:NSUTF8StringEncoding];
-            if ([data rangeOfData:needle options:0 range:NSMakeRange(0, data.length)].location != NSNotFound) {
-                [warnings addObject:[NSString stringWithFormat:
-                    @"%@ chứa đường dẫn cứng /var/jb/ trong binary — convert không sửa được phần này, tweak có thể tìm sai file khi chạy ở dạng %@.",
-                    entry.path.lastPathComponent, [TPSchemeUtil nameForScheme:scheme]]];
-            }
-        }
     }
     // Script cai dat con tham chieu /var/jb khi dich khong phai rootless:
     // phan viet lai duoc da viet lai luc convert/backup, con sot lai la canh bao ro.
@@ -125,6 +117,25 @@
                 [warnings addObject:[NSString stringWithFormat:
                     @"%@ là plist nhị phân chứa đường dẫn /var/jb/ — convert không viết lại được, tweak có thể tìm sai file ở dạng %@.",
                     entry.path.lastPathComponent, [TPSchemeUtil nameForScheme:scheme]]];
+            }
+        }
+    }
+    // Install name/rpath con /var/jb khi dich roothide/rootful: se duoc va
+    // luc convert/backup; kiem tra file chua va thi bao ro ten binary.
+    if (scheme != TPSchemeRootless) {
+        NSData *needle = [@"/var/jb/" dataUsingEncoding:NSUTF8StringEncoding];
+        for (TPDebEntry *entry in reader.dataEntries) {
+            if (!entry.isFile) continue;
+            NSString *lower = entry.path.lowercaseString;
+            if (!([lower hasSuffix:@".dylib"] || [lower containsString:@".app/"] ||
+                  [lower containsString:@"dynamiclibraries/"])) continue;
+            NSData *data = [reader dataForEntry:entry];
+            if (data && [data rangeOfData:needle options:0
+                                    range:NSMakeRange(0, data.length)].location != NSNotFound) {
+                NSString *warning = [NSString stringWithFormat:
+                    @"%@ chứa đường dẫn cứng /var/jb/ trong binary — convert sẽ vá install name/rpath sang @loader_path/.jbroot và ký lại bằng ldid; phần đường dẫn cứng trong code vẫn có thể tìm sai file ở dạng %@.",
+                    entry.path.lastPathComponent, [TPSchemeUtil nameForScheme:scheme]];
+                if (![warnings containsObject:warning]) [warnings addObject:warning];
             }
         }
     }
@@ -247,6 +258,16 @@
             if ([self isRewritableTextPath:entry.path]) {
                 data = [self rewriteTextData:data fromScheme:from toScheme:scheme];
             }
+            if (from != scheme) {
+                NSMutableArray<NSString *> *patchWarnings = [NSMutableArray array];
+                BOOL modified = NO;
+                data = [self patchMachOData:data
+                                   fileName:entry.path.lastPathComponent
+                                 fromScheme:from toScheme:scheme
+                                   modified:&modified
+                                   warnings:patchWarnings];
+                if (patchWarnings.count > 0) [self notePatchWarnings:patchWarnings];
+            }
             item[@"data"] = data;
         } else if (entry.isLink) {
             NSString *target = entry.linkTarget ?: @"";
@@ -274,6 +295,254 @@
               (unsigned long)(outWarnings ? (*outWarnings).count : 0));
     }
     return ok;
+}
+
+
+#pragma mark - Vá Mach-O (install name / rpath) + ký lại
+
+// Ky thuat hoc tu RootHide Patcher (GPL-3, roothide/RootHidePatcher patch.sh)
+// va Derootifier cua haxi0: doi duong dan thu vien/rpath trong load command
+// Mach-O sang dang tuong doi jbroot (@loader_path/.jbroot/...) roi ky lai
+// bang ldid. O day tu viet lai bang cach sua chuoi trong load command khi
+// con cho trong cmdsize; khong du cho thi canh bao ro ten binary, khong im lang.
+// Xinamine/Xinam1ne dung symlink tuong thich o tang jailbreak — app khong tao
+// duoc symlink he thong tren may dich nen khong ap dung, thay bang rpath tuong doi.
+
+static NSMutableArray<NSString *> *TPPatchWarnings = nil;
+
++ (void)resetPatchWarnings {
+    @synchronized (self) { TPPatchWarnings = [NSMutableArray array]; }
+}
++ (void)notePatchWarnings:(NSArray<NSString *> *)warnings {
+    @synchronized (self) {
+        if (!TPPatchWarnings) TPPatchWarnings = [NSMutableArray array];
+        for (NSString *w in warnings) {
+            if (![TPPatchWarnings containsObject:w]) [TPPatchWarnings addObject:w];
+        }
+    }
+}
++ (NSArray<NSString *> *)takePatchWarnings {
+    @synchronized (self) {
+        NSArray<NSString *> *out = [TPPatchWarnings copy] ?: @[];
+        TPPatchWarnings = [NSMutableArray array];
+        return out;
+    }
+}
+
++ (NSString *)mappedLibraryPath:(NSString *)path
+                     fromScheme:(TPScheme)from
+                       toScheme:(TPScheme)to {
+    if (to == TPSchemeRoothide && from == TPSchemeRootless &&
+        [path hasPrefix:@"/var/jb/"]) {
+        return [@"@loader_path/.jbroot/" stringByAppendingString:
+                [path substringFromIndex:8]];
+    }
+    if (to == TPSchemeRootful && from == TPSchemeRootless &&
+        [path hasPrefix:@"/var/jb/"]) {
+        return [@"/" stringByAppendingString:[path substringFromIndex:8]];
+    }
+    if (to == TPSchemeRootless && from == TPSchemeRoothide &&
+        [path hasPrefix:@"@loader_path/.jbroot/"]) {
+        return [@"/var/jb/" stringByAppendingString:
+                [path substringFromIndex:@"@loader_path/.jbroot/".length]];
+    }
+    if (to == TPSchemeRootless && from == TPSchemeRootful) {
+        if ([path hasPrefix:@"/usr/lib/"]) {
+            return [@"@rpath/" stringByAppendingString:[path substringFromIndex:9]];
+        }
+        if ([path hasPrefix:@"/Library/Frameworks/"]) {
+            return [@"@rpath/" stringByAppendingString:
+                    [path substringFromIndex:@"@Library/Frameworks/".length - 1]];
+        }
+    }
+    if (to == TPSchemeRoothide && from == TPSchemeRootful) {
+        if ([path hasPrefix:@"/usr/lib/"]) {
+            return [@"@rpath/" stringByAppendingString:[path substringFromIndex:9]];
+        }
+        if ([path hasPrefix:@"/Library/Frameworks/"]) {
+            return [@"@rpath/" stringByAppendingString:
+                    [path substringFromIndex:@"@Library/Frameworks/".length - 1]];
+        }
+    }
+    return nil;
+}
+
+// Sua mot lat Mach-O thin 64-bit tai offset. Tra YES neu co sua.
++ (BOOL)patchThinMachO:(NSMutableData *)data
+                offset:(NSUInteger)offset
+              fileName:(NSString *)fileName
+            fromScheme:(TPScheme)from
+              toScheme:(TPScheme)to
+              warnings:(NSMutableArray<NSString *> *)warnings {
+    unsigned char *bytes = data.mutableBytes;
+    if (offset + 32 > data.length) return NO;
+    // mach_header_64: magic, cputype, cpusubtype, filetype, ncmds, sizeofcmds, flags, reserved
+    uint32_t ncmds = 0, sizeofcmds = 0;
+    memcpy(&ncmds, bytes + offset + 16, 4);
+    memcpy(&sizeofcmds, bytes + offset + 20, 4);
+    BOOL modified = NO;
+    NSUInteger cursor = offset + 32;
+    NSUInteger commandsEnd = cursor + sizeofcmds;
+    if (commandsEnd > data.length) return NO;
+    NSMutableSet<NSString *> *existingRpaths = [NSMutableSet set];
+    for (uint32_t i = 0; i < ncmds && cursor + 8 <= commandsEnd; i++) {
+        uint32_t cmd = 0, cmdsize = 0;
+        memcpy(&cmd, bytes + cursor, 4);
+        memcpy(&cmdsize, bytes + cursor + 4, 4);
+        if (cmdsize < 8 || cursor + cmdsize > commandsEnd) break;
+        uint32_t baseCmd = cmd & 0x7fffffff;
+        // LC_LOAD_DYLIB=0xc, LC_ID_DYLIB=0xd, LC_LOAD_WEAK_DYLIB=0x18,
+        // LC_REEXPORT_DYLIB=0x1f, LC_LOAD_UPWARD_DYLIB=0x23, LC_RPATH=0x1c
+        BOOL isDylibCmd = (baseCmd == 0xc || baseCmd == 0xd || baseCmd == 0x18 ||
+                           baseCmd == 0x1f || baseCmd == 0x23);
+        BOOL isRpathCmd = (baseCmd == 0x1c);
+        if (isDylibCmd || isRpathCmd) {
+            uint32_t nameOffset = 0;
+            memcpy(&nameOffset, bytes + cursor + 8, 4);
+            if (nameOffset >= 12 && nameOffset < cmdsize) {
+                const char *namePtr = (const char *)(bytes + cursor + nameOffset);
+                NSUInteger maxLen = cmdsize - nameOffset;
+                NSUInteger nameLen = strnlen(namePtr, maxLen);
+                NSString *oldPath = [[NSString alloc] initWithBytes:namePtr
+                                                             length:nameLen
+                                                           encoding:NSUTF8StringEncoding];
+                if (isRpathCmd && oldPath) [existingRpaths addObject:oldPath];
+                NSString *newPath = oldPath
+                    ? [self mappedLibraryPath:oldPath fromScheme:from toScheme:to] : nil;
+                if (newPath && ![newPath isEqualToString:oldPath]) {
+                    NSData *newData = [newPath dataUsingEncoding:NSUTF8StringEncoding];
+                    if (newData.length + 1 <= maxLen) {
+                        memset(bytes + cursor + nameOffset, 0, maxLen);
+                        memcpy(bytes + cursor + nameOffset, newData.bytes, newData.length);
+                        modified = YES;
+                        TPLog(@"Va Mach-O %@: %@ %@ -> %@",
+                              fileName, isRpathCmd ? @"rpath" : @"install name",
+                              oldPath, newPath);
+                    } else {
+                        [warnings addObject:[NSString stringWithFormat:
+                            @"%@: không đủ chỗ trong Mach-O để viết lại %@ %@ thành %@ — binary có thể không nạp được thư viện ở dạng %@.",
+                            fileName, isRpathCmd ? @"rpath" : @"install name",
+                            oldPath, newPath, [TPSchemeUtil nameForScheme:to]]];
+                    }
+                }
+            }
+        }
+        cursor += cmdsize;
+    }
+    // Them rpath can thiet khi doi sang @rpath (rootful -> rootless/roothide)
+    // neu con khoang trong sau load commands (header pad).
+    if ((from == TPSchemeRootful) && (to == TPSchemeRootless || to == TPSchemeRoothide)) {
+        NSArray<NSString *> *wanted = (to == TPSchemeRootless)
+            ? @[@"/var/jb/usr/lib", @"/var/jb/Library/Frameworks", @"/usr/lib"]
+            : @[@"@loader_path/.jbroot/usr/lib",
+                @"@loader_path/.jbroot/Library/Frameworks", @"/usr/lib"];
+        for (NSString *rpath in wanted) {
+            if ([existingRpaths containsObject:rpath]) continue;
+            NSData *rpathData = [rpath dataUsingEncoding:NSUTF8StringEncoding];
+            NSUInteger cmdsize = (12 + rpathData.length + 1 + 7) & ~(NSUInteger)7;
+            // Khoang trong: tu cuoi load commands toi byte khac 0 dau tien.
+            NSUInteger freeSpace = 0;
+            while (commandsEnd + freeSpace < data.length &&
+                   bytes[commandsEnd + freeSpace] == 0 && freeSpace < 4096) {
+                freeSpace++;
+            }
+            if (freeSpace < cmdsize) {
+                [warnings addObject:[NSString stringWithFormat:
+                    @"%@: không còn chỗ trống trong header Mach-O để thêm rpath %@ — thư viện @rpath có thể không tìm thấy ở dạng %@.",
+                    fileName, rpath, [TPSchemeUtil nameForScheme:to]]];
+                continue;
+            }
+            uint32_t cmd = 0x8000001c; // LC_RPATH | LC_REQ_DYLD
+            uint32_t size32 = (uint32_t)cmdsize;
+            uint32_t nameOffset = 12;
+            memcpy(bytes + commandsEnd, &cmd, 4);
+            memcpy(bytes + commandsEnd + 4, &size32, 4);
+            memcpy(bytes + commandsEnd + 8, &nameOffset, 4);
+            memcpy(bytes + commandsEnd + 12, rpathData.bytes, rpathData.length);
+            // Cap nhat ncmds/sizeofcmds trong header.
+            ncmds += 1;
+            sizeofcmds += (uint32_t)cmdsize;
+            memcpy(bytes + offset + 16, &ncmds, 4);
+            memcpy(bytes + offset + 20, &sizeofcmds, 4);
+            commandsEnd += cmdsize;
+            [existingRpaths addObject:rpath];
+            modified = YES;
+            TPLog(@"Va Mach-O %@: them rpath %@", fileName, rpath);
+        }
+    }
+    return modified;
+}
+
++ (NSData *)patchMachOData:(NSData *)data
+                  fileName:(NSString *)fileName
+                fromScheme:(TPScheme)from
+                  toScheme:(TPScheme)to
+                  modified:(BOOL *)outModified
+                  warnings:(NSMutableArray<NSString *> *)warnings {
+    if (outModified) *outModified = NO;
+    if (!data || data.length < 8 || from == to) return data;
+    const unsigned char *head = data.bytes;
+    BOOL fat = (head[0] == 0xca && head[1] == 0xfe && head[2] == 0xba && head[3] == 0xbe);
+    BOOL fat64 = (head[0] == 0xca && head[1] == 0xfe && head[2] == 0xba && head[3] == 0xbf);
+    BOOL thin = (head[0] == 0xcf && head[1] == 0xfa && head[2] == 0xed && head[3] == 0xfe);
+    if (!fat && !fat64 && !thin) return data;
+    NSMutableData *patched = [data mutableCopy];
+    BOOL modified = NO;
+    if (thin) {
+        modified = [self patchThinMachO:patched offset:0 fileName:fileName
+                             fromScheme:from toScheme:to warnings:warnings];
+    } else {
+        uint32_t count = ((uint32_t)head[4] << 24) | ((uint32_t)head[5] << 16) |
+                         ((uint32_t)head[6] << 8) | head[7];
+        NSUInteger entrySize = fat64 ? 32 : 20;
+        for (uint32_t i = 0; i < count; i++) {
+            NSUInteger entry = 8 + i * entrySize;
+            if (entry + entrySize > data.length) break;
+            const unsigned char *e = head + entry;
+            uint64_t sliceOffset = 0;
+            if (fat64) {
+                for (int b = 0; b < 8; b++) {
+                    sliceOffset = (sliceOffset << 8) | e[8 + b];
+                }
+            } else {
+                sliceOffset = ((uint32_t)e[8] << 24) | ((uint32_t)e[9] << 16) |
+                              ((uint32_t)e[10] << 8) | e[11];
+            }
+            if (sliceOffset + 32 > data.length) continue;
+            if ([self patchThinMachO:patched offset:(NSUInteger)sliceOffset
+                            fileName:fileName fromScheme:from toScheme:to
+                            warnings:warnings]) {
+                modified = YES;
+            }
+        }
+    }
+    if (!modified) return data;
+    if (outModified) *outModified = YES;
+    // Ky lai bang ldid qua helper root; thieu cong cu thi canh bao ro.
+    NSString *tmp = [NSTemporaryDirectory() stringByAppendingPathComponent:
+                     [NSString stringWithFormat:@"tp-patch-%ld-%@",
+                      (long)[NSDate date].timeIntervalSince1970,
+                      fileName.lastPathComponent ?: @"binary"]];
+    if (![patched writeToFile:tmp atomically:YES]) {
+        [warnings addObject:[NSString stringWithFormat:
+            @"%@: đã vá đường dẫn thư viện nhưng không ghi được file tạm để ký lại.", fileName]];
+        return patched;
+    }
+    NSString *output = nil;
+    BOOL signedOK = [TPHelperClient resignMachOAtPath:tmp output:&output];
+    if (signedOK) {
+        NSData *resigned = [NSData dataWithContentsOfFile:tmp];
+        [[NSFileManager defaultManager] removeItemAtPath:tmp error:nil];
+        if (resigned.length > 0) {
+            TPLog(@"Va Mach-O %@: da ky lai bang ldid", fileName);
+            return resigned;
+        }
+    }
+    [[NSFileManager defaultManager] removeItemAtPath:tmp error:nil];
+    [warnings addObject:[NSString stringWithFormat:
+        @"%@: đã vá đường dẫn thư viện nhưng CHƯA ký lại được (%@). Cài gói ldid trên máy rồi backup/convert lại, hoặc ký tay trước khi cài — binary chưa ký lại có thể bị hệ thống từ chối nạp.",
+        fileName, output.length > 0 ? output : @"không thấy ldid"]];
+    return patched;
 }
 
 @end

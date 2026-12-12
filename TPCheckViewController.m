@@ -22,20 +22,6 @@
 - (NSArray<NSDictionary *> *)extraAndMismatched;
 - (void)openPathForMissing:(NSDictionary *)missing;
 - (void)searchMissing:(NSDictionary *)missing;
-- (UISwipeActionsConfiguration *)tableView:(UITableView *)tableView
-    trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath {
-    if (!self.result) return nil;
-    if (indexPath.section != 0 && indexPath.section != 5) return nil;
-    UIContextualAction *delete = [UIContextualAction
-        contextualActionWithStyle:UIContextualActionStyleDestructive
-        title:@"Xoá" handler:^(UIContextualAction *action, UIView *sourceView,
-                               void (^completion)(BOOL)) {
-        [self deleteCheckedBackupTapped];
-        completion(YES);
-    }];
-    return [UISwipeActionsConfiguration configurationWithActions:@[delete]];
-}
-
 @end
 
 @implementation TPCheckViewController
@@ -662,6 +648,20 @@
         if (indexPath.row == 0) [self exportReportTapped];
         else [self deleteCheckedBackupTapped];
     }
+}
+
+- (UISwipeActionsConfiguration *)tableView:(UITableView *)tableView
+    trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath {
+    if (!self.result) return nil;
+    if (indexPath.section != 0 && indexPath.section != 5) return nil;
+    UIContextualAction *delete = [UIContextualAction
+        contextualActionWithStyle:UIContextualActionStyleDestructive
+        title:@"Xoá" handler:^(UIContextualAction *action, UIView *sourceView,
+                               void (^completion)(BOOL)) {
+        [self deleteCheckedBackupTapped];
+        completion(YES);
+    }];
+    return [UISwipeActionsConfiguration configurationWithActions:@[delete]];
 }
 
 @end

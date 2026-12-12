@@ -340,10 +340,28 @@
     for (NSString *warning in convertWarnings) {
         if (![warnings containsObject:warning]) [warnings addObject:warning];
     }
-    if (convertWarnings.count > 0) {
-        deduct(10, [NSString stringWithFormat:@"convert sang %@: %@",
-                    [TPSchemeUtil nameForScheme:target],
-                    [convertWarnings componentsJoinedByString:@"; "]]);
+    for (NSString *warning in convertWarnings) {
+        if ([warning containsString:@"thiếu lát arm64e"] ||
+            [warning containsString:@"chỉ có lát arm64e"]) {
+            // Thieu lat arm64e o dang dich = do, kem ten binary cu the.
+            critical = YES;
+            deduct(35, warning);
+        } else if ([warning containsString:@"đường dẫn cứng /var/jb"]) {
+            deduct(15, warning);
+        } else if ([warning containsString:@"còn tham chiếu /var/jb"]) {
+            deduct(15, warning);
+        } else {
+            deduct(10, warning);
+        }
+    }
+    // Prefs nhung sai duong dan (nam duoi var/jb/var/mobile) la loi convert.
+    for (NSString *neutral in neutralPaths) {
+        if ([neutral hasPrefix:@"var/jb/var/mobile/"]) {
+            critical = YES;
+            deduct(20, [NSString stringWithFormat:
+                @"prefs nhúng sai đường dẫn %@ — đúng phải là var/mobile/Library/Preferences/...",
+                neutral]);
+        }
     }
 
     // Phụ thuộc + xung đột.

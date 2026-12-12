@@ -24,6 +24,13 @@ NS_ASSUME_NONNULL_BEGIN
 + (NSString *)neutralPathForDebPath:(NSString *)debPath;
 // Đường dẫn đích theo dạng máy từ dạng trung tính.
 + (NSString *)pathForNeutralPath:(NSString *)neutralPath scheme:(TPScheme)scheme;
+// Control da chinh theo dang dich: Architecture, Depends ellekit/substrate,
+// bo Installed-Size cu. Dung chung cho convert file va backup tu ban dang cai.
++ (NSString *)adjustedControlText:(NSString *)controlText toScheme:(TPScheme)scheme;
+// Viet lai duong dan jb trong noi dung text (plist/script/conffiles/json...).
++ (NSData *)rewriteTextData:(NSData *)data fromScheme:(TPScheme)from toScheme:(TPScheme)to;
+// File text can viet lai duong dan khi convert (theo duoi file/duong dan).
++ (BOOL)isRewritableTextPath:(NSString *)path;
 
 @end
 

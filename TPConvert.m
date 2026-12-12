@@ -2,6 +2,7 @@
 #import "TPDebReader.h"
 #import "TPDebBuilder.h"
 #import "TPLog.h"
+#import "TPDpkg.h"
 #include <string.h>
 
 @implementation TPConvert
@@ -11,6 +12,15 @@
     while ([p hasPrefix:@"./"]) p = [p substringFromIndex:2];
     if ([p hasPrefix:@"/"]) p = [p substringFromIndex:1];
     if ([p hasPrefix:@"var/jb/"]) p = [p substringFromIndex:7];
+    // Prefs/file nam duoi jbroot roothide (duong dan ngau nhien): bo tien to
+    // jbroot de ve dang trung tinh, tranh nhung sai duong dan vao .deb.
+    NSString *jb = [TPDpkg jbPrefix];
+    if (jb.length > 1) {
+        NSString *jbRel = [jb hasPrefix:@"/"] ? [jb substringFromIndex:1] : jb;
+        if ([p hasPrefix:[jbRel stringByAppendingString:@"/"]]) {
+            p = [p substringFromIndex:jbRel.length + 1];
+        }
+    }
     return p;
 }
 
@@ -90,7 +100,57 @@
             }
         }
     }
+    // Script cai dat con tham chieu /var/jb khi dich khong phai rootless:
+    // phan viet lai duoc da viet lai luc convert/backup, con sot lai la canh bao ro.
+    if (scheme != TPSchemeRootless) {
+        for (NSString *script in reader.maintainerScriptNames) {
+            NSData *data = [reader controlDataForEntryName:script];
+            NSString *text = data ? [[NSString alloc] initWithData:data
+                                                           encoding:NSUTF8StringEncoding] : nil;
+            if (text && [text containsString:@"/var/jb"]) {
+                [warnings addObject:[NSString stringWithFormat:
+                    @"Script %@ còn tham chiếu /var/jb — máy %@ không có đường dẫn này, script có thể lỗi khi cài. Kiểm tra script trước khi restore.",
+                    script, [TPSchemeUtil nameForScheme:scheme]]];
+            }
+        }
+        // Plist nhi phan chua /var/jb: khong viet lai dang text duoc.
+        NSData *needle = [@"/var/jb/" dataUsingEncoding:NSUTF8StringEncoding];
+        for (TPDebEntry *entry in reader.dataEntries) {
+            if (!entry.isFile || ![entry.path.lowercaseString hasSuffix:@".plist"]) continue;
+            NSData *data = [reader dataForEntry:entry];
+            if (data.length > 6 &&
+                memcmp(data.bytes, "bplist", 6) == 0 &&
+                [data rangeOfData:needle options:0
+                            range:NSMakeRange(0, data.length)].location != NSNotFound) {
+                [warnings addObject:[NSString stringWithFormat:
+                    @"%@ là plist nhị phân chứa đường dẫn /var/jb/ — convert không viết lại được, tweak có thể tìm sai file ở dạng %@.",
+                    entry.path.lastPathComponent, [TPSchemeUtil nameForScheme:scheme]]];
+            }
+        }
+    }
+    // Phu thuoc dac thu mot dang may: canh bao neu dich khac.
+    NSString *depends = [[reader controlField:@"Depends"] lowercaseString] ?: @"";
+    if (scheme == TPSchemeRootful && [depends containsString:@"ellekit"]) {
+        [warnings addObject:@"Depends khai ellekit — đã đổi sang mobilesubstrate cho Rootful, kiểm tra tweak có chạy với Substrate không."];
+    }
+    if (scheme != TPSchemeRootful && [depends containsString:@"mobilesubstrate"]) {
+        [warnings addObject:[NSString stringWithFormat:
+            @"Depends khai mobilesubstrate — đã đổi sang ellekit cho %@, kiểm tra tweak có chạy với ElleKit không.",
+            [TPSchemeUtil nameForScheme:scheme]]];
+    }
+    if ([depends containsString:@"libhooker"]) {
+        [warnings addObject:@"Depends khai libhooker (dạng máy cũ) — máy đích có thể không có gói này."];
+    }
     return [warnings copy];
+}
+
++ (BOOL)isRewritableTextPath:(NSString *)path {
+    NSString *lower = path.lowercaseString;
+    return [lower hasSuffix:@".plist"] || [lower hasSuffix:@".sh"] ||
+           [lower hasSuffix:@".json"] || [lower hasSuffix:@".txt"] ||
+           [lower hasSuffix:@".xml"] || [lower hasSuffix:@".conf"] ||
+           [lower containsString:@"launchdaemons/"] ||
+           [lower containsString:@"preferenceloader/preferences/"];
 }
 
 + (NSArray<NSString *> *)convertWarningsForDebAtPath:(NSString *)debPath toScheme:(TPScheme)scheme {
@@ -111,6 +171,9 @@
         result = [result stringByReplacingOccurrencesOfString:@"/usr/bin/" withString:@"/var/jb/usr/bin/"];
     } else if (to != TPSchemeRootless && from == TPSchemeRootless) {
         result = [result stringByReplacingOccurrencesOfString:@"/var/jb/" withString:@"/"];
+        result = [result stringByReplacingOccurrencesOfString:@"\"/var/jb\"" withString:@"\"/\""];
+        result = [result stringByReplacingOccurrencesOfString:@"'/var/jb'" withString:@"'/'"];
+        result = [result stringByReplacingOccurrencesOfString:@" /var/jb " withString:@" / "];
     }
     return [result dataUsingEncoding:NSUTF8StringEncoding] ?: data;
 }
@@ -122,8 +185,12 @@
         if ([line hasPrefix:@"Architecture:"]) {
             [lines addObject:[@"Architecture: " stringByAppendingString:[TPSchemeUtil architectureForScheme:scheme]]];
             sawArch = YES;
-        } else if ([line hasPrefix:@"Depends:"]) {
-            NSString *depends = [line substringFromIndex:8];
+        } else if ([line hasPrefix:@"Installed-Size:"]) {
+            continue; // dung luong cu sai sau convert, bo di
+        } else if ([line hasPrefix:@"Depends:"] || [line hasPrefix:@"Pre-Depends:"]) {
+            NSRange colon = [line rangeOfString:@":"];
+            NSString *field = [line substringToIndex:colon.location + 1];
+            NSString *depends = [line substringFromIndex:colon.location + 1];
             // Phụ thuộc injection theo dạng máy: rootless/roothide dùng ElleKit,
             // rootful dùng MobileSubstrate. Chỉ thay khi gói có khai một trong hai.
             if (scheme == TPSchemeRootful) {
@@ -131,7 +198,7 @@
             } else {
                 depends = [depends stringByReplacingOccurrencesOfString:@"mobilesubstrate" withString:@"ellekit"];
             }
-            [lines addObject:[@"Depends:" stringByAppendingString:depends]];
+            [lines addObject:[field stringByAppendingString:depends]];
         } else {
             [lines addObject:line];
         }
@@ -177,9 +244,7 @@
                 if (errorMessage) *errorMessage = [NSString stringWithFormat:@"Không đọc được file %@ trong gói.", entry.path];
                 return NO;
             }
-            NSString *lower = entry.path.lowercaseString;
-            if ([lower hasSuffix:@".plist"] || [lower hasSuffix:@".sh"] ||
-                [lower containsString:@"launchdaemons/"]) {
+            if ([self isRewritableTextPath:entry.path]) {
                 data = [self rewriteTextData:data fromScheme:from toScheme:scheme];
             }
             item[@"data"] = data;

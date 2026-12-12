@@ -2,6 +2,7 @@
 #import "TPDpkg.h"
 #import "TPLog.h"
 #import "TPScheme.h"
+#import "TPConvert.h"
 #include <sys/stat.h>
 #include <unistd.h>
 #import <zlib.h>
@@ -229,23 +230,9 @@ static void TPArAppendMember(NSMutableData *archive, NSString *name, NSData *con
 
 + (NSString *)adjustedControlText:(NSString *)controlText scheme:(TPScheme)scheme {
     if (scheme == TPSchemeUnknown) return controlText;
-    NSMutableArray<NSString *> *lines = [NSMutableArray array];
-    BOOL sawArch = NO;
-    for (NSString *line in [controlText componentsSeparatedByString:@"\n"]) {
-        if ([line hasPrefix:@"Architecture:"]) {
-            [lines addObject:[@"Architecture: " stringByAppendingString:[TPSchemeUtil architectureForScheme:scheme]]];
-            sawArch = YES;
-        } else {
-            [lines addObject:line];
-        }
-    }
-    if (!sawArch) {
-        [lines insertObject:[@"Architecture: " stringByAppendingString:[TPSchemeUtil architectureForScheme:scheme]]
-                    atIndex:MIN((NSUInteger)2, lines.count)];
-    }
-    NSString *joined = [lines componentsJoinedByString:@"\n"];
-    if (![joined hasSuffix:@"\n"]) joined = [joined stringByAppendingString:@"\n"];
-    return joined;
+    // Dung chung logic convert: Architecture + Depends ellekit/substrate +
+    // bo Installed-Size cu. Truoc day backup-convert chi doi Architecture.
+    return [TPConvert adjustedControlText:controlText toScheme:scheme];
 }
 
 + (BOOL)writeDebToPath:(NSString *)outPath
@@ -354,6 +341,13 @@ static void TPArAppendMember(NSMutableData *archive, NSString *name, NSData *con
             }
             linkBuffer[n] = '\0';
             NSString *target = [NSString stringWithUTF8String:linkBuffer];
+            // Convert khac dang may: viet lai dich symlink tuyet doi theo dang dich.
+            TPScheme deviceScheme = [TPSchemeUtil deviceScheme];
+            if (scheme != deviceScheme && [target hasPrefix:@"/"]) {
+                NSString *neutralTarget = [TPConvert neutralPathForDebPath:target];
+                target = [@"/" stringByAppendingString:
+                          [TPConvert pathForNeutralPath:neutralTarget scheme:scheme]];
+            }
             // Dich dai >100: TPTarWriter tu ghi muc GNU 'K' longlink, khong bo qua nua.
             if ([seen containsObject:debPath]) continue;
             [seen addObject:debPath];
@@ -366,6 +360,13 @@ static void TPArAppendMember(NSMutableData *archive, NSString *name, NSData *con
             if (!content) {
                 skipped++;
                 continue;
+            }
+            // Convert khac dang may: viet lai duong dan jb trong plist/script/json...
+            if (scheme != [TPSchemeUtil deviceScheme] &&
+                [TPConvert isRewritableTextPath:debPath]) {
+                content = [TPConvert rewriteTextData:content
+                                          fromScheme:[TPSchemeUtil deviceScheme]
+                                            toScheme:scheme];
             }
             [dataTar addEntryWithName:debPath mode:mode type:'0' linkName:nil fileData:content mtime:(long long)st.st_mtime];
             packed++;
@@ -408,12 +409,22 @@ static void TPArAppendMember(NSMutableData *archive, NSString *name, NSData *con
     for (NSString *script in @[@"preinst", @"postinst", @"prerm", @"postrm"]) {
         NSString *path = [infoDir stringByAppendingPathComponent:[NSString stringWithFormat:@"%@.%@", package.packageID, script]];
         NSData *scriptData = [NSData dataWithContentsOfFile:path];
+        if (scriptData && scheme != [TPSchemeUtil deviceScheme]) {
+            scriptData = [TPConvert rewriteTextData:scriptData
+                                         fromScheme:[TPSchemeUtil deviceScheme]
+                                           toScheme:scheme];
+        }
         if (scriptData) {
             [controlTar addEntryWithName:[@"./" stringByAppendingString:script] mode:0755 type:'0' linkName:nil fileData:scriptData mtime:now];
         }
     }
     NSString *conffilesPath = [infoDir stringByAppendingPathComponent:[package.packageID stringByAppendingString:@".conffiles"]];
     NSData *conffilesData = [NSData dataWithContentsOfFile:conffilesPath];
+    if (conffilesData && scheme != [TPSchemeUtil deviceScheme]) {
+        conffilesData = [TPConvert rewriteTextData:conffilesData
+                                        fromScheme:[TPSchemeUtil deviceScheme]
+                                          toScheme:scheme];
+    }
     if (conffilesData) {
         [controlTar addEntryWithName:@"./conffiles" mode:0644 type:'0' linkName:nil fileData:conffilesData mtime:now];
     }

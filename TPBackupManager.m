@@ -629,7 +629,7 @@
         @"checkColor": @(item.checkColor),
         @"convertWarnings": convertWarnings ?: @[],
         @"checkDeductions": check.deductions ?: @[],
-        @"appVersion": @"1.2.16",
+        @"appVersion": @"1.2.17",
     };
     NSString *manifestPath = [sessionDirectory stringByAppendingPathComponent:
                               [package.packageID stringByAppendingString:@".manifest.json"]];

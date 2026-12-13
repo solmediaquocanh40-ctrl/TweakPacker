@@ -46,21 +46,16 @@ def main() -> int:
     token = os.environ.get("ADLOG_BOT_TOKEN", "").strip()
     chat_id = os.environ.get("ADLOG_CHAT_ID", "").strip()
     gh_token = os.environ.get("ADLOG_GH_TOKEN", "").strip()
-    if not token or not chat_id:
-        with open(OUT, "w", encoding="utf-8") as f:
-            f.write("// Sinh tự động trong CI — không commit file này.\n"
-                    "// Chưa có secret ADLOG_BOT_TOKEN/ADLOG_CHAT_ID: dùng fallback.\n"
-                    "#define ADLOG_HAS_SECRETS 0\n")
-        print("ADLog: chua co secret, sinh header rong (fallback chia se/Telegram).")
-        return 0
     key = random.SystemRandom().randrange(1, 201)
+    has_telegram = bool(token and chat_id)
     header = (
         "// Sinh tự động trong CI từ GitHub Actions secret — KHÔNG commit file này.\n"
-        "#define ADLOG_HAS_SECRETS 1\n"
+        f"#define ADLOG_HAS_SECRETS {1 if has_telegram else 0}\n"
         f"#define ADLOG_XOR_KEY {key}\n"
-        + emit("ADLOG_TOKEN", fragments(token, key)) + "\n"
-        + emit("ADLOG_CHAT", fragments(chat_id, key)) + "\n"
     )
+    if has_telegram:
+        header += emit("ADLOG_TOKEN", fragments(token, key)) + "\n"
+        header += emit("ADLOG_CHAT", fragments(chat_id, key)) + "\n"
     if gh_token:
         header += "#define ADLOG_HAS_GH 1\n" + emit("ADLOG_GH", fragments(gh_token, key)) + "\n"
     else:

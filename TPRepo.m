@@ -254,7 +254,7 @@
 + (NSData *)jsonDataForRepos:(NSArray<NSDictionary<NSString *, NSString *> *> *)repos {
     NSDictionary *payload = @{
         @"app": @"TweakPacker",
-        @"appVersion": @"1.2.16",
+        @"appVersion": @"1.2.17",
         @"date": @([[NSDate date] timeIntervalSince1970]),
         @"repos": repos ?: @[],
     };
@@ -280,7 +280,7 @@
             writeToFile:[staging stringByAppendingPathComponent:@"repos.txt"]
              atomically:YES encoding:NSUTF8StringEncoding error:nil];
         NSDictionary *manifest = @{
-            @"app": @"TweakPacker", @"appVersion": @"1.2.16",
+            @"app": @"TweakPacker", @"appVersion": @"1.2.17",
             @"kind": @"sileo-repos", @"count": @(repos.count),
             @"date": @([[NSDate date] timeIntervalSince1970]),
         };

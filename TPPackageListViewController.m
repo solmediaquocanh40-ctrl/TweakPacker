@@ -465,20 +465,53 @@ static UIImage *TPNormalizedIcon(UIImage *raw) {
     UIGraphicsEndImageContext();
     return image;
 }
-static UIImage *TPPlaceholderIcon(void) {
-    static UIImage *placeholder = nil;
+// Tweak không có icon: placeholder hiện 2 chữ cái đầu tên tweak
+// (vd AIM Pro -> AI, AddToFolder -> AD), nền gradient ngọc lục bảo,
+// cùng cỡ 44 bo góc như icon thật.
+static NSString *TPInitialsForName(NSString *name) {
+    NSMutableArray<NSString *> *words = [NSMutableArray array];
+    for (NSString *word in [name componentsSeparatedByCharactersInSet:
+             [[NSCharacterSet alphanumericCharacterSet] invertedSet]]) {
+        if (word.length > 0) [words addObject:word];
+    }
+    if (words.count == 0) return @"TP";
+    NSString *first = words[0];
+    NSString *initials;
+    if (first.length >= 2) {
+        initials = [first substringToIndex:2];
+    } else if (words.count > 1) {
+        initials = [first stringByAppendingString:[words[1] substringToIndex:1]];
+    } else {
+        initials = first;
+    }
+    return [initials uppercaseString];
+}
+static UIImage *TPPlaceholderIcon(NSString *name) {
+    NSString *initials = TPInitialsForName(name);
+    static NSMutableDictionary<NSString *, UIImage *> *cache = nil;
     static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        UIGraphicsBeginImageContextWithOptions(CGSizeMake(44, 44), NO, 0.0);
-        [[UIColor colorWithRed:0.05 green:0.55 blue:0.38 alpha:0.18] setFill];
-        [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, 44, 44) cornerRadius:10] fill];
-        UIImage *symbol = [[UIImage systemImageNamed:@"puzzlepiece.extension.fill"]
-            imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
-        [[UIColor colorWithRed:0.05 green:0.55 blue:0.38 alpha:0.85] setFill];
-        [symbol drawInRect:CGRectMake(9, 9, 26, 26)];
-        placeholder = UIGraphicsGetImageFromCurrentImageContext();
-        UIGraphicsEndImageContext();
-    });
+    dispatch_once(&onceToken, ^{ cache = [NSMutableDictionary dictionary]; });
+    UIImage *cached = cache[initials];
+    if (cached) return cached;
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(44, 44), NO, 0.0);
+    CGContextRef context = UIGraphicsGetCurrentContext();
+    [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, 44, 44) cornerRadius:10] addClip];
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    NSArray *colors = @[(id)[UIColor colorWithRed:0.10 green:0.72 blue:0.50 alpha:1.0].CGColor,
+                        (id)[UIColor colorWithRed:0.02 green:0.38 blue:0.30 alpha:1.0].CGColor];
+    CGGradientRef gradient = CGGradientCreateWithColors(space, (__bridge CFArrayRef)colors, NULL);
+    CGContextDrawLinearGradient(context, gradient, CGPointMake(0, 0), CGPointMake(44, 44), 0);
+    CGGradientRelease(gradient);
+    CGColorSpaceRelease(space);
+    NSDictionary *attrs = @{NSFontAttributeName: [UIFont boldSystemFontOfSize:17],
+                            NSForegroundColorAttributeName: [UIColor whiteColor]};
+    CGSize textSize = [initials sizeWithAttributes:attrs];
+    [initials drawAtPoint:CGPointMake((44 - textSize.width) / 2.0,
+                                      (44 - textSize.height) / 2.0)
+           withAttributes:attrs];
+    UIImage *placeholder = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    if (placeholder) cache[initials] = placeholder;
     return placeholder;
 }
 
@@ -491,7 +524,7 @@ static UIImage *TPPlaceholderIcon(void) {
         cell.imageView.image = cached;
         return;
     }
-    cell.imageView.image = TPPlaceholderIcon();
+    cell.imageView.image = TPPlaceholderIcon(package.displayName ?: package.packageID);
     if ([self.iconMissed containsObject:pid] || [self.iconInFlight containsObject:pid]) return;
     [self.iconInFlight addObject:pid];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{

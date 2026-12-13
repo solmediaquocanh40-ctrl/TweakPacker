@@ -9,6 +9,7 @@ TweakPacker_FILES = main.m TPAppDelegate.m TPLog.m TPDpkg.m TPDebBuilder.m TPDeb
 TweakPacker_FRAMEWORKS = UIKit Foundation PhotosUI UniformTypeIdentifiers UserNotifications
 TweakPacker_LIBRARIES = z c++
 TweakPacker_CFLAGS = -fobjc-arc
+TweakPacker_CXXFLAGS = -std=c++17
 TweakPacker_CODESIGN_FLAGS = -Sentitlements.plist
 
 tweakpacker-helper_FILES = helper/main.m

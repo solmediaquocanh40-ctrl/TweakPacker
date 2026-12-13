@@ -566,10 +566,11 @@ static NSString *TPLastPrefsReport = @"";
     NSMutableArray<NSDictionary<NSString *, NSString *> *> *results = [NSMutableArray array];
     NSMutableSet<NSString *> *seen = [NSMutableSet set];
     void (^addFile)(NSString *, NSString *) = ^(NSString *label, NSString *path) {
-        if (path.length == 0 || [seen containsObject:path]) return;
+        NSString *canonical = [[path stringByResolvingSymlinksInPath] stringByStandardizingPath];
+        if (path.length == 0 || [seen containsObject:canonical]) return;
         if ([TPDpkg isExcludedPrefsPath:path]) return;
         if (![TPDpkg pathExistsAt:path]) return;
-        [seen addObject:path];
+        [seen addObject:canonical];
         [results addObject:@{ @"label": label ?: @"", @"source": path }];
         TPLog(@"Prefs: tim thay [%@] -> %@", label, path);
     };
@@ -743,7 +744,7 @@ static NSString *TPLastPrefsReport = @"";
         if (!hit) continue;
         // Do chac cao da tu kem o prefsFiles (exactPaths chua chung) nen
         // khong con xuat hien o day; con lai la mo ho that su.
-        [seen addObject:path];
+        [seen addObject:canonical];
         [results addObject:@{ @"label": file, @"source": path,
                               @"reason": @"khớp mảnh tên, chưa chắc của tweak này — duyệt chung cả đợt hoặc tick ở trang chi tiết" }];
         TPLog(@"Prefs UNG VIEN (khong tu kem) cho %@: %@", package.packageID, path);

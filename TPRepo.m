@@ -99,6 +99,14 @@
                 url:(NSString *)url
                into:(NSMutableArray<NSDictionary<NSString *, NSString *> *> *)repos
                seen:(NSMutableSet<NSString *> *)seen {
+    [self addRepoName:name url:url raw:nil into:repos seen:seen];
+}
+
++ (void)addRepoName:(NSString *)name
+                url:(NSString *)url
+                raw:(NSString *)raw
+               into:(NSMutableArray<NSDictionary<NSString *, NSString *> *> *)repos
+               seen:(NSMutableSet<NSString *> *)seen {
     NSString *clean = [(url ?: @"") stringByTrimmingCharactersInSet:
                        [NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (![clean hasPrefix:@"https://"] && ![clean hasPrefix:@"http://"]) return;
@@ -115,7 +123,7 @@
     NSString *cleanName = [(name ?: @"") stringByTrimmingCharactersInSet:
                            [NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (cleanName.length == 0) cleanName = [self nameForURL:clean];
-    [repos addObject:@{ @"name": cleanName, @"url": clean }];
+    [repos addObject:raw.length > 0 ? @{ @"name": cleanName, @"url": clean, @"raw": raw } : @{ @"name": cleanName, @"url": clean }];
 }
 
 + (void)parseListText:(NSString *)text
@@ -137,7 +145,7 @@
             while (urlIndex < clean.count && ![clean[urlIndex] hasPrefix:@"http"]) urlIndex++;
         }
         if (urlIndex >= clean.count) continue;
-        [self addRepoName:nil url:clean[urlIndex] into:repos seen:seen];
+        [self addRepoName:nil url:clean[urlIndex] raw:trimmed into:repos seen:seen];
     }
 }
 
@@ -170,7 +178,7 @@
         }
         if (!typesOK) continue; // stanza khong khai Types: deb -> khong phai nguon
         for (NSString *url in urls) {
-            [self addRepoName:name url:url into:repos seen:seen];
+            [self addRepoName:name url:url raw:[block stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] into:repos seen:seen];
         }
     }
 }
@@ -237,7 +245,8 @@
      [NSDate date], (unsigned long)repos.count];
     [text appendString:@"# Mỗi dòng: Tên repo | địa chỉ repo\n"];
     for (NSDictionary *repo in repos) {
-        [text appendFormat:@"%@ | %@\n", repo[@"name"] ?: @"", repo[@"url"] ?: @""];
+        if ([repo[@"raw"] length] > 0) [text appendFormat:@"%@\n", repo[@"raw"]];
+        else [text appendFormat:@"%@ | %@\n", repo[@"name"] ?: @"", repo[@"url"] ?: @""];
     }
     return [text copy];
 }
@@ -245,7 +254,7 @@
 + (NSData *)jsonDataForRepos:(NSArray<NSDictionary<NSString *, NSString *> *> *)repos {
     NSDictionary *payload = @{
         @"app": @"TweakPacker",
-        @"appVersion": @"1.2.15",
+        @"appVersion": @"1.2.16",
         @"date": @([[NSDate date] timeIntervalSince1970]),
         @"repos": repos ?: @[],
     };
@@ -271,7 +280,7 @@
             writeToFile:[staging stringByAppendingPathComponent:@"repos.txt"]
              atomically:YES encoding:NSUTF8StringEncoding error:nil];
         NSDictionary *manifest = @{
-            @"app": @"TweakPacker", @"appVersion": @"1.2.15",
+            @"app": @"TweakPacker", @"appVersion": @"1.2.16",
             @"kind": @"sileo-repos", @"count": @(repos.count),
             @"date": @([[NSDate date] timeIntervalSince1970]),
         };
@@ -347,7 +356,7 @@
                     stringByTrimmingCharactersInSet:
                     [NSCharacterSet characterSetWithCharactersInString:@" \t|"]];
         }
-        [self addRepoName:name url:url into:repos seen:seen];
+        [self addRepoName:name url:url raw:[block stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] into:repos seen:seen];
     }
     return [repos copy];
 }
@@ -362,7 +371,7 @@
     NSMutableSet<NSString *> *seen = [NSMutableSet set];
     for (id entry in list) {
         if (![entry isKindOfClass:[NSDictionary class]]) continue;
-        [self addRepoName:entry[@"name"] url:entry[@"url"] into:repos seen:seen];
+        [self addRepoName:entry[@"name"] url:entry[@"url"] raw:entry[@"raw"] into:repos seen:seen];
     }
     return [repos copy];
 }
@@ -410,7 +419,8 @@
             duplicate++;
             continue;
         }
-        [lines addObject:[NSString stringWithFormat:@"deb %@ ./", url]];
+        NSString *raw = repo[@"raw"] ?: @"";
+        [lines addObject:([raw hasPrefix:@"deb "] || [raw containsString:@"URIs:"]) ? raw : [NSString stringWithFormat:@"deb %@ ./", url]];
     }
     if (lines.count == 0) {
         return @{ @"added": @0, @"duplicate": @(duplicate), @"failed": @0,

@@ -50,7 +50,7 @@
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         [ADLog checkForUpdatePackage:@"com.anhdang.tweakpacker"
-                      currentVersion:@"1.2.15"
+                      currentVersion:@"1.2.16"
                              repoURL:@"https://ad-repo-vn.github.io/ad-repo/"];
     });
     return YES;

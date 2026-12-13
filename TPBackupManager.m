@@ -1,4 +1,5 @@
 #import "TPBackupManager.h"
+#import "TPFastCore.h"
 #import "TPDpkg.h"
 #import "TPDebBuilder.h"
 #import "TPDebReader.h"
@@ -628,7 +629,7 @@
         @"checkColor": @(item.checkColor),
         @"convertWarnings": convertWarnings ?: @[],
         @"checkDeductions": check.deductions ?: @[],
-        @"appVersion": @"1.2.15",
+        @"appVersion": @"1.2.16",
     };
     NSString *manifestPath = [sessionDirectory stringByAppendingPathComponent:
                               [package.packageID stringByAppendingString:@".manifest.json"]];
@@ -878,6 +879,9 @@
 }
 
 + (unsigned long long)sizeOfPath:(NSString *)path {
+    return TPFastDirectorySize(path.UTF8String);
+}
++ (unsigned long long)legacySizeOfPath:(NSString *)path {
     NSFileManager *fm = [NSFileManager defaultManager];
     BOOL isDir = NO;
     if (![fm fileExistsAtPath:path isDirectory:&isDir]) return 0;
@@ -911,13 +915,20 @@
 }
 
 + (NSInteger)deleteBackupPaths:(NSArray<NSString *> *)paths error:(NSString **)errorMessage {
-    NSString *root = [[self backupRoot] stringByStandardizingPath];
+    NSMutableArray<NSString *> *roots = [NSMutableArray arrayWithObject:[[self backupRoot] stringByStandardizingPath]];
+    for (NSString *extra in [[NSUserDefaults standardUserDefaults] arrayForKey:@"TPVaultExtraDirs"] ?: @[]) {
+        if ([extra isKindOfClass:[NSString class]] && extra.length > 0) [roots addObject:[extra stringByStandardizingPath]];
+    }
+    NSString *saveRoot = [[NSUserDefaults standardUserDefaults] stringForKey:@"TPBackupSaveRoot"];
+    if (saveRoot.length > 0) [roots addObject:[saveRoot stringByStandardizingPath]];
     NSFileManager *fm = [NSFileManager defaultManager];
     NSInteger deleted = 0;
     for (NSString *path in paths) {
         NSString *standard = [path stringByStandardizingPath];
         // Chi xoa trong thu muc kho, khong bao gio ra ngoai.
-        if (![standard hasPrefix:[root stringByAppendingString:@"/"]]) {
+        BOOL inVault = NO;
+        for (NSString *root in roots) if ([standard hasPrefix:[root stringByAppendingString:@"/"]]) inVault = YES;
+        if (!inVault) {
             TPLog(@"Bo qua xoa ngoai kho: %@", standard);
             continue;
         }

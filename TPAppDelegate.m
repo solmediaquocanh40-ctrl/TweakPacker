@@ -89,17 +89,23 @@
             // Ngay phía trên chữ tên tab — không còn biểu tượng phía trên.
             CGRect labelFrame = [button convertRect:label.frame toView:self.tabBar];
             centerX = CGRectGetMidX(labelFrame);
-            centerY = CGRectGetMinY(labelFrame) - 5;
+            centerY = CGRectGetMinY(labelFrame) - 11;
         } else {
             centerY = CGRectGetMaxY(button.frame) - 20;
         }
         BOOL selected = (i == selectedButton);
-        CGFloat size = selected ? 7 : 6;
+        CGFloat size = selected ? 13 : 12;
         dot.frame = CGRectMake(centerX - size / 2, centerY - size / 2, size, size);
         dot.layer.cornerRadius = size / 2;
+        // Màu chấm đúng hình mẫu: tab chọn xanh ngọc sáng, tab khác
+        // xanh nhạt (nền tối) / xám xanh (nền sáng mint).
         dot.backgroundColor = selected
-            ? [UIColor colorWithRed:0.18 green:0.90 blue:0.66 alpha:1.0]
-            : [UIColor colorWithRed:0.10 green:0.72 blue:0.50 alpha:0.45];
+            ? [UIColor colorWithRed:0.06 green:0.79 blue:0.55 alpha:1.0]
+            : [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+                  return traits.userInterfaceStyle == UIUserInterfaceStyleDark
+                      ? [UIColor colorWithRed:0.73 green:0.85 blue:0.78 alpha:1.0]
+                      : [UIColor colorWithRed:0.36 green:0.48 blue:0.42 alpha:1.0];
+              }];
         // Luôn nằm trên cùng, không bị nút tab/biểu tượng che.
         [self.tabBar addSubview:dot];
         [self.tabBar bringSubviewToFront:dot];

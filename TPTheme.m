@@ -32,8 +32,8 @@ static const NSInteger TPEmptyLabelTag = 7701;
                 darkColors=@[(id)[UIColor colorWithRed:.20 green:.10 blue:.02 alpha:1].CGColor,(id)[UIColor colorWithRed:.32 green:.16 blue:.03 alpha:1].CGColor]; break;
         case 6: light=@[(id)[UIColor colorWithRed:1 green:.89 blue:.94 alpha:1].CGColor,(id)[UIColor colorWithRed:1 green:.78 blue:.87 alpha:1].CGColor];
                 darkColors=@[(id)[UIColor colorWithRed:.20 green:.05 blue:.12 alpha:1].CGColor,(id)[UIColor colorWithRed:.32 green:.08 blue:.20 alpha:1].CGColor]; break;
-        default: light=@[(id)[UIColor colorWithRed:.89 green:.98 blue:.93 alpha:1].CGColor,(id)[UIColor colorWithRed:.74 green:.94 blue:.84 alpha:1].CGColor];
-                 darkColors=@[(id)[UIColor colorWithRed:.01 green:.10 blue:.07 alpha:1].CGColor,(id)[UIColor colorWithRed:.02 green:.22 blue:.15 alpha:1].CGColor]; break;
+        default: light=@[(id)[UIColor colorWithRed:.90 green:.98 blue:.93 alpha:1].CGColor,(id)[UIColor colorWithRed:.78 green:.95 blue:.86 alpha:1].CGColor];
+                 darkColors=@[(id)[UIColor colorWithRed:.015 green:.13 blue:.09 alpha:1].CGColor,(id)[UIColor colorWithRed:.005 green:.07 blue:.045 alpha:1].CGColor]; break;
     }
     CAGradientLayer *layer = (CAGradientLayer *)self.layer;
     layer.colors = dark ? darkColors : light;
@@ -98,7 +98,7 @@ static const NSInteger TPEmptyLabelTag = 7701;
             return [UIColor blackColor];
         case 2:
             return [self dynamicColorWithLight:[UIColor colorWithRed:0.87 green:0.97 blue:0.92 alpha:1.0]
-                                          dark:[UIColor colorWithRed:0.03 green:0.13 blue:0.09 alpha:1.0]];
+                                          dark:[UIColor colorWithRed:0.01 green:0.10 blue:0.07 alpha:1.0]];
         case 3:
             return [self dynamicColorWithLight:[UIColor colorWithRed:0.88 green:0.93 blue:1.0 alpha:1.0]
                                           dark:[UIColor colorWithRed:0.04 green:0.09 blue:0.18 alpha:1.0]];

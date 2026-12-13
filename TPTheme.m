@@ -2,14 +2,52 @@
 #import "TPDebBuilder.h"
 #import "TPLog.h"
 #import <objc/runtime.h>
+#import <QuartzCore/QuartzCore.h>
 
 static NSString * const TPThemeModeKey = @"TPThemeMode";
 static const NSInteger TPContainerTag = 7700;
 static const NSInteger TPEmptyLabelTag = 7701;
 
+
+// Nền gradient ngọc lục bảo đồng bộ ảnh mô tả: sáng mint, tối xanh ngọc sâu.
+@interface TPGradientView : UIView
+@property (nonatomic, assign) NSInteger mode;
+@end
+@implementation TPGradientView
++ (Class)layerClass { return [CAGradientLayer class]; }
+- (void)setMode:(NSInteger)mode { _mode = mode; [self refresh]; }
+- (void)traitCollectionDidChange:(UITraitCollection *)previous {
+    [super traitCollectionDidChange:previous];
+    [self refresh];
+}
+- (void)refresh {
+    BOOL dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+    NSArray *light, *darkColors;
+    switch (self.mode) {
+        case 3: light=@[(id)[UIColor colorWithRed:.86 green:.93 blue:1 alpha:1].CGColor,(id)[UIColor colorWithRed:.72 green:.85 blue:1 alpha:1].CGColor];
+                darkColors=@[(id)[UIColor colorWithRed:.02 green:.07 blue:.18 alpha:1].CGColor,(id)[UIColor colorWithRed:.03 green:.14 blue:.30 alpha:1].CGColor]; break;
+        case 4: light=@[(id)[UIColor colorWithRed:.93 green:.89 blue:1 alpha:1].CGColor,(id)[UIColor colorWithRed:.84 green:.76 blue:1 alpha:1].CGColor];
+                darkColors=@[(id)[UIColor colorWithRed:.10 green:.05 blue:.20 alpha:1].CGColor,(id)[UIColor colorWithRed:.18 green:.08 blue:.32 alpha:1].CGColor]; break;
+        case 5: light=@[(id)[UIColor colorWithRed:1 green:.93 blue:.84 alpha:1].CGColor,(id)[UIColor colorWithRed:1 green:.84 blue:.66 alpha:1].CGColor];
+                darkColors=@[(id)[UIColor colorWithRed:.20 green:.10 blue:.02 alpha:1].CGColor,(id)[UIColor colorWithRed:.32 green:.16 blue:.03 alpha:1].CGColor]; break;
+        case 6: light=@[(id)[UIColor colorWithRed:1 green:.89 blue:.94 alpha:1].CGColor,(id)[UIColor colorWithRed:1 green:.78 blue:.87 alpha:1].CGColor];
+                darkColors=@[(id)[UIColor colorWithRed:.20 green:.05 blue:.12 alpha:1].CGColor,(id)[UIColor colorWithRed:.32 green:.08 blue:.20 alpha:1].CGColor]; break;
+        default: light=@[(id)[UIColor colorWithRed:.89 green:.98 blue:.93 alpha:1].CGColor,(id)[UIColor colorWithRed:.74 green:.94 blue:.84 alpha:1].CGColor];
+                 darkColors=@[(id)[UIColor colorWithRed:.01 green:.10 blue:.07 alpha:1].CGColor,(id)[UIColor colorWithRed:.02 green:.22 blue:.15 alpha:1].CGColor]; break;
+    }
+    CAGradientLayer *layer = (CAGradientLayer *)self.layer;
+    layer.colors = dark ? darkColors : light;
+    layer.startPoint = CGPointMake(0, 0);
+    layer.endPoint = CGPointMake(0, 1);
+}
+@end
+
 @implementation TPTheme
 
 + (NSInteger)currentMode {
+    // Mặc định ngọc lục bảo (đồng bộ ảnh mô tả trên AD Repo); anh chọn
+    // chế độ khác trong Cài đặt thì tôn trọng lựa chọn đã lưu.
+    if (![[NSUserDefaults standardUserDefaults] objectForKey:TPThemeModeKey]) return 2;
     return [[NSUserDefaults standardUserDefaults] integerForKey:TPThemeModeKey];
 }
 
@@ -86,7 +124,26 @@ static const NSInteger TPEmptyLabelTag = 7701;
 }
 
 + (void)applyTintToWindow:(UIWindow *)window {
-    window.tintColor = [self accentColorForMode:[self currentMode]];
+    NSInteger mode = [self currentMode];
+    window.tintColor = [self accentColorForMode:mode];
+    if (mode >= 2 && mode <= 6) {
+        UIColor *bar = [self dynamicColorWithLight:[UIColor colorWithRed:0.88 green:0.97 blue:0.92 alpha:0.82]
+                                              dark:[UIColor colorWithRed:0.02 green:0.16 blue:0.11 alpha:0.82]];
+        UITabBarAppearance *tabAppearance = [[UITabBarAppearance alloc] init];
+        [tabAppearance configureWithTransparentBackground];
+        tabAppearance.backgroundColor = bar;
+        tabAppearance.backgroundEffect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial];
+        [UITabBar appearance].standardAppearance = tabAppearance;
+        if (@available(iOS 15.0, *)) [UITabBar appearance].scrollEdgeAppearance = tabAppearance;
+        UINavigationBarAppearance *navAppearance = [[UINavigationBarAppearance alloc] init];
+        [navAppearance configureWithTransparentBackground];
+        navAppearance.backgroundColor = bar;
+        navAppearance.backgroundEffect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial];
+        [UINavigationBar appearance].standardAppearance = navAppearance;
+        [UINavigationBar appearance].scrollEdgeAppearance = navAppearance;
+        [UIToolbar appearance].barTintColor = bar;
+        [UIToolbar appearance].translucent = YES;
+    }
 }
 
 + (void)applyTintToAllWindows {
@@ -126,9 +183,28 @@ static const NSInteger TPEmptyLabelTag = 7701;
         tableView.backgroundView = [self imageContainerWithImage:[self backgroundImage]];
         return;
     }
-    tableView.backgroundView = nil;
     NSInteger mode = [self currentMode];
     if (mode == 7) mode = 0;
+    if (mode >= 2 && mode <= 6) {
+        // Gradient + thẻ/hàng trong suốt nhẹ như ảnh mô tả.
+        tableView.backgroundColor = [UIColor clearColor];
+        TPGradientView *gradient = [[TPGradientView alloc] initWithFrame:tableView.bounds];
+        gradient.mode = mode;
+        gradient.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        tableView.backgroundView = gradient;
+        UIColor *card = [self dynamicColorWithLight:[[UIColor whiteColor] colorWithAlphaComponent:0.72]
+                                               dark:[UIColor colorWithRed:0.05 green:0.20 blue:0.14 alpha:0.55]];
+        [UITableViewCell appearance].backgroundColor = card;
+        for (UITableViewCell *cell in tableView.visibleCells) {
+            cell.backgroundColor = card;
+            cell.contentView.backgroundColor = [UIColor clearColor];
+        }
+        tableView.separatorColor = [self dynamicColorWithLight:[UIColor colorWithRed:0.05 green:0.45 blue:0.32 alpha:0.18]
+                                                           dark:[UIColor colorWithRed:0.4 green:0.9 blue:0.7 alpha:0.16]];
+        return;
+    }
+    tableView.backgroundView = nil;
+    [UITableViewCell appearance].backgroundColor = nil;
     tableView.backgroundColor = [self backgroundColorForMode:mode tableStyle:tableView.style];
 }
 

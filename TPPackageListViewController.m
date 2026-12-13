@@ -189,6 +189,8 @@
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"TweakPacker";
+    self.tableView.rowHeight = 64; // hàng đều nhau, icon không phình hàng
+    self.tableView.estimatedRowHeight = 64;
     self.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"Đã cài" image:[UIImage systemImageNamed:@"list.bullet"] tag:0];
     self.allPackages = @[];
     self.visiblePackages = @[];
@@ -405,7 +407,9 @@
     NSString *authorPart = pkg.author.length > 0 ? [NSString stringWithFormat:@"  •  %@", pkg.author] : @"";
     cell.detailTextLabel.text = [NSString stringWithFormat:@"%@  •  %@  •  %@%@", pkg.packageID, pkg.version, TPSizeString(pkg.totalSize), authorPart];
     [self loadIconForPackage:pkg cell:cell indexPath:indexPath];
-    cell.imageView.tintColor = [UIColor systemGrayColor];
+    cell.imageView.contentMode = UIViewContentModeScaleAspectFill;
+    cell.imageView.clipsToBounds = YES;
+    cell.imageView.layer.cornerRadius = 10;
     BOOL selected = [self.selectedIDs containsObject:pkg.packageID];
     cell.accessoryType = UITableViewCellAccessoryNone;
     cell.accessoryView = [TPSchemeUtil accessoryViewForScheme:[TPSchemeUtil deviceScheme]
@@ -449,6 +453,35 @@
     [self.navigationController pushViewController:vc animated:YES];
 }
 
+
+// Mọi icon một cỡ cố định 44pt bo góc đều; icon gốc to/nhỏ khác nhau
+// (kể cả icon cache cũ kích cỡ lớn) đều vẽ lại đúng 44x44.
+static UIImage *TPNormalizedIcon(UIImage *raw) {
+    if (!raw || raw.size.width <= 0 || raw.size.height <= 0) return nil;
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(44, 44), NO, 0.0);
+    [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, 44, 44) cornerRadius:10] addClip];
+    [raw drawInRect:CGRectMake(0, 0, 44, 44)];
+    UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    return image;
+}
+static UIImage *TPPlaceholderIcon(void) {
+    static UIImage *placeholder = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        UIGraphicsBeginImageContextWithOptions(CGSizeMake(44, 44), NO, 0.0);
+        [[UIColor colorWithRed:0.05 green:0.55 blue:0.38 alpha:0.18] setFill];
+        [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, 44, 44) cornerRadius:10] fill];
+        UIImage *symbol = [[UIImage systemImageNamed:@"puzzlepiece.extension.fill"]
+            imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+        [[UIColor colorWithRed:0.05 green:0.55 blue:0.38 alpha:0.85] setFill];
+        [symbol drawInRect:CGRectMake(9, 9, 26, 26)];
+        placeholder = UIGraphicsGetImageFromCurrentImageContext();
+        UIGraphicsEndImageContext();
+    });
+    return placeholder;
+}
+
 // Icon thật tải ở nền; placeholder chỉ hiện tạm, KHÔNG BAO GIỜ lưu vào cache nhớ/đĩa
 // (bản cũ lưu cứng placeholder nên icon thật không bao giờ được thử lại).
 - (void)loadIconForPackage:(TPPackage *)package cell:(UITableViewCell *)cell indexPath:(NSIndexPath *)indexPath {
@@ -458,13 +491,7 @@
         cell.imageView.image = cached;
         return;
     }
-    static UIImage *placeholder = nil;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        placeholder = [[UIImage systemImageNamed:@"puzzlepiece.extension.fill"]
-            imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
-    });
-    cell.imageView.image = placeholder;
+    cell.imageView.image = TPPlaceholderIcon();
     if ([self.iconMissed containsObject:pid] || [self.iconInFlight containsObject:pid]) return;
     [self.iconInFlight addObject:pid];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
@@ -473,17 +500,12 @@
             stringByAppendingPathComponent:[pid stringByAppendingPathExtension:@"png"]];
         UIImage *diskCached = [UIImage imageWithContentsOfFile:iconCachePath];
         if (diskCached && diskCached.size.width > 0) {
-            image = diskCached;
+            image = TPNormalizedIcon(diskCached);
         } else {
             @try {
                 NSString *iconPath = [TPDpkg iconPathForPackage:package];
                 UIImage *raw = iconPath ? [UIImage imageWithContentsOfFile:iconPath] : nil;
-                if (raw && raw.size.width > 0 && raw.size.height > 0) {
-                    UIGraphicsBeginImageContextWithOptions(CGSizeMake(29, 29), NO, 0.0);
-                    [raw drawInRect:CGRectMake(0, 0, 29, 29)];
-                    image = UIGraphicsGetImageFromCurrentImageContext();
-                    UIGraphicsEndImageContext();
-                }
+                image = TPNormalizedIcon(raw);
             } @catch (NSException *exception) {
                 TPLog(@"Loi tai icon cua %@: %@", pid, exception.reason);
                 image = nil;

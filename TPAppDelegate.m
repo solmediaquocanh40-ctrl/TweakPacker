@@ -8,16 +8,45 @@
 #import "TPTheme.h"
 #import "ADLog/ADLog.h"
 
-// Tab bar: mỗi tab có dấu chấm phía trên chữ tên tab — tab đang chọn
-// chấm sáng ngọc lục bảo, tab khác chấm mờ, như ảnh mô tả.
+// Tab bar đúng ảnh mô tả: chấm tròn xanh ngọc nằm GIỮA biểu tượng và chữ
+// tên tab, căn giữa theo từng tab (kể cả nút More). Tab đang chọn chấm
+// sáng ngọc lục bảo, tab khác chấm xanh ngọc mờ. Chấm vẽ SAU CÙNG và luôn
+// đưa lên mặt trước nhất của tab bar — bản trước chấm bị nút tab che mất.
 @interface TPTabBarController : UITabBarController
 @property (nonatomic, strong) NSMutableArray<UIView *> *tabDots;
+- (void)layoutTabDots;
 @end
 
 @implementation TPTabBarController
 
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
+    [self layoutTabDots];
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self.view setNeedsLayout];
+}
+
+- (void)tabBar:(UITabBar *)tabBar didSelectItem:(UITabBarItem *)item {
+    [super tabBar:tabBar didSelectItem:item];
+    // Đổi tab: vẽ lại chấm ngay ở vòng layout kế tiếp.
+    dispatch_async(dispatch_get_main_queue(), ^{ [self layoutTabDots]; });
+}
+
+// Nhãn chữ tên tab nằm trong nút tab: tìm UILabel thấp nhất trong nút.
+- (UILabel *)titleLabelInButton:(UIView *)button {
+    UILabel *found = nil;
+    for (UIView *sub in button.subviews) {
+        if ([sub isKindOfClass:[UILabel class]] && sub.frame.size.height > 0) {
+            if (!found || sub.frame.origin.y > found.frame.origin.y) found = (UILabel *)sub;
+        }
+    }
+    return found;
+}
+
+- (void)layoutTabDots {
     NSMutableArray<UIView *> *buttons = [NSMutableArray array];
     for (UIView *subview in self.tabBar.subviews) {
         if ([subview isKindOfClass:[UIControl class]] && subview.frame.size.width > 0) {
@@ -29,19 +58,17 @@
         if (a.frame.origin.x > b.frame.origin.x) return NSOrderedDescending;
         return NSOrderedSame;
     }];
+    if (buttons.count == 0) return;
     if (!self.tabDots) self.tabDots = [NSMutableArray array];
     while (self.tabDots.count < buttons.count) {
-        UIView *dot = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 5, 5)];
-        dot.layer.cornerRadius = 2.5;
+        UIView *dot = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 6, 6)];
+        dot.layer.cornerRadius = 3;
         dot.userInteractionEnabled = NO;
-        [self.tabBar addSubview:dot];
         [self.tabDots addObject:dot];
     }
     // 6 tab thì UIKit gom tab thừa vào nút More ở cuối.
     NSUInteger selectedButton = self.selectedIndex;
-    if (buttons.count > 0 && selectedButton >= buttons.count) {
-        selectedButton = buttons.count - 1;
-    }
+    if (selectedButton >= buttons.count) selectedButton = buttons.count - 1;
     for (NSUInteger i = 0; i < self.tabDots.count; i++) {
         UIView *dot = self.tabDots[i];
         if (i >= buttons.count) {
@@ -49,15 +76,28 @@
             continue;
         }
         dot.hidden = NO;
-        CGRect frame = buttons[i].frame;
-        // Chấm nằm ngay phía trên chữ tên tab (chữ ở đáy nút tab).
-        dot.center = CGPointMake(CGRectGetMidX(frame), CGRectGetMaxY(frame) - 21);
+        UIView *button = buttons[i];
+        UILabel *label = [self titleLabelInButton:button];
+        CGFloat centerX = CGRectGetMidX(button.frame);
+        CGFloat centerY;
+        if (label) {
+            // Ngay phía trên chữ tên tab, dưới biểu tượng — như ảnh mẫu.
+            CGRect labelFrame = [button convertRect:label.frame toView:self.tabBar];
+            centerX = CGRectGetMidX(labelFrame);
+            centerY = CGRectGetMinY(labelFrame) - 5;
+        } else {
+            centerY = CGRectGetMaxY(button.frame) - 20;
+        }
         BOOL selected = (i == selectedButton);
+        CGFloat size = selected ? 7 : 6;
+        dot.frame = CGRectMake(centerX - size / 2, centerY - size / 2, size, size);
+        dot.layer.cornerRadius = size / 2;
         dot.backgroundColor = selected
-            ? [UIColor colorWithRed:0.10 green:0.72 blue:0.50 alpha:1.0]
-            : [UIColor colorWithRed:0.10 green:0.72 blue:0.50 alpha:0.28];
-        dot.transform = selected ? CGAffineTransformMakeScale(1.25, 1.25)
-                                 : CGAffineTransformIdentity;
+            ? [UIColor colorWithRed:0.18 green:0.90 blue:0.66 alpha:1.0]
+            : [UIColor colorWithRed:0.10 green:0.72 blue:0.50 alpha:0.45];
+        // Luôn nằm trên cùng, không bị nút tab/biểu tượng che.
+        [self.tabBar addSubview:dot];
+        [self.tabBar bringSubviewToFront:dot];
     }
 }
 
@@ -96,7 +136,7 @@
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         [ADLog checkForUpdatePackage:@"com.anhdang.tweakpacker"
-                      currentVersion:@"1.2.10"
+                      currentVersion:@"1.2.11"
                              repoURL:@"https://solmedia13.github.io/ad-repo/"];
     });
     return YES;

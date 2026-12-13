@@ -98,7 +98,7 @@
     } else {
         if (indexPath.row == 0) {
             cell.textLabel.text = @"Phiên bản TweakPacker";
-            cell.detailTextLabel.text = @"1.2.10";
+            cell.detailTextLabel.text = @"1.2.11";
             cell.selectionStyle = UITableViewCellSelectionStyleNone;
         } else if (indexPath.row == 1) {
             cell.textLabel.text = @"Dạng máy hiện tại";
@@ -218,7 +218,7 @@
                        [TPSchemeUtil nameForScheme:[TPSchemeUtil deviceScheme]],
                        [TPHelperClient helperStatusText]];
     [ADLog reportErrorWithPackage:@"com.anhdang.tweakpacker"
-                          version:@"1.2.10"
+                          version:@"1.2.11"
                           logText:logText
                         extraInfo:extra
                fromViewController:self];
@@ -226,7 +226,7 @@
 
 - (void)checkForUpdate {
     [ADLog checkForUpdatePackage:@"com.anhdang.tweakpacker"
-                  currentVersion:@"1.2.10"
+                  currentVersion:@"1.2.11"
                          repoURL:@"https://solmedia13.github.io/ad-repo/"
                            force:YES
                       completion:^(BOOL found, NSString *latestVersion) {

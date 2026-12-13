@@ -95,7 +95,7 @@ static void ADLogPresentAlert(UIViewController *from, NSString *title, NSString 
     });
 }
 
-// So sánh phiên bản kiểu 1.2.10 / 1.2.10: tách số theo dấu chấm, phần không
+// So sánh phiên bản kiểu 1.2.11 / 1.2.11: tách số theo dấu chấm, phần không
 // phải số coi như 0. Trả NSOrderedDescending nếu a > b.
 static NSComparisonResult ADLogCompareVersions(NSString *a, NSString *b) {
     NSArray<NSString *> *pa = [a componentsSeparatedByString:@"."];

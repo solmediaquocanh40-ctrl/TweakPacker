@@ -52,14 +52,14 @@ lộ, thu hồi/tạo lại bằng BotFather rồi cập nhật secret và build
 
    // Nút Báo cáo lỗi
    [ADLog reportErrorWithPackage:@"com.anhdang.tweakpacker"
-                         version:@"1.2.10"
+                         version:@"1.2.11"
                          logText:logString
                        extraInfo:nil
               fromViewController:self];
 
    // Kiểm tra cập nhật lúc mở app (tự giới hạn 1 lần/ngày)
    [ADLog checkForUpdatePackage:@"com.anhdang.tweakpacker"
-                 currentVersion:@"1.2.10"
+                 currentVersion:@"1.2.11"
                         repoURL:@"https://solmedia13.github.io/ad-repo/"];
    ```
 

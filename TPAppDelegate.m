@@ -15,6 +15,7 @@
 @interface TPTabBarController : UITabBarController
 @property (nonatomic, strong) NSMutableArray<UIView *> *tabDots;
 @property (nonatomic, strong) UIView *selectedPill;
+@property (nonatomic, assign) BOOL layingOutDots;
 - (void)layoutTabDots;
 @end
 
@@ -59,6 +60,10 @@
 }
 
 - (void)layoutTabDots {
+    // Chống tái nhập: sửa subview trong lúc layout từng làm tab bar tự
+    // đánh dấu cần layout lại -> vòng lặp vô hạn -> app văng lúc mở.
+    if (self.layingOutDots) return;
+    self.layingOutDots = YES;
     NSMutableArray<UIView *> *buttons = [NSMutableArray array];
     for (UIView *subview in self.tabBar.subviews) {
         if ([subview isKindOfClass:[UIControl class]] && subview.frame.size.width > 0) {
@@ -70,7 +75,7 @@
         if (a.frame.origin.x > b.frame.origin.x) return NSOrderedDescending;
         return NSOrderedSame;
     }];
-    if (buttons.count == 0) return;
+    if (buttons.count == 0) { self.layingOutDots = NO; return; }
     if (!self.tabDots) self.tabDots = [NSMutableArray array];
     while (self.tabDots.count < buttons.count) {
         UIView *dot = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 6, 6)];
@@ -78,67 +83,73 @@
         dot.userInteractionEnabled = NO;
         [self.tabDots addObject:dot];
     }
+    // Màu tạo một lần để so sánh được, tránh gán lại mỗi vòng layout.
+    static UIColor *selColor, *unselColor, *pillColor;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        selColor = [UIColor colorWithRed:0.06 green:0.79 blue:0.55 alpha:1.0];
+        unselColor = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+            return traits.userInterfaceStyle == UIUserInterfaceStyleDark
+                ? [UIColor colorWithRed:0.73 green:0.85 blue:0.78 alpha:1.0]
+                : [UIColor colorWithRed:0.36 green:0.48 blue:0.42 alpha:1.0];
+        }];
+        pillColor = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+            return traits.userInterfaceStyle == UIUserInterfaceStyleDark
+                ? [UIColor colorWithRed:0.04 green:0.45 blue:0.31 alpha:0.45]
+                : [UIColor colorWithRed:0.55 green:0.92 blue:0.76 alpha:0.55];
+        }];
+    });
     // 6 tab thì UIKit gom tab thừa vào nút More ở cuối.
     NSUInteger selectedButton = self.selectedIndex;
     if (selectedButton >= buttons.count) selectedButton = buttons.count - 1;
-    // Nền pill xanh ngọc mờ cho tab đang chọn, bo tròn y chang ảnh mẫu.
     if (!self.selectedPill) {
         self.selectedPill = [[UIView alloc] init];
         self.selectedPill.userInteractionEnabled = NO;
     }
     UIView *selBtn = buttons[selectedButton];
     CGFloat pillH = MIN(selBtn.frame.size.height - 8, 44);
-    self.selectedPill.frame = CGRectMake(selBtn.frame.origin.x + 4,
+    CGRect pillFrame = CGRectMake(selBtn.frame.origin.x + 4,
         CGRectGetMidY(selBtn.frame) - pillH / 2,
         selBtn.frame.size.width - 8, pillH);
-    self.selectedPill.layer.cornerRadius = pillH / 2;
-    self.selectedPill.backgroundColor = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
-        return traits.userInterfaceStyle == UIUserInterfaceStyleDark
-            ? [UIColor colorWithRed:0.04 green:0.45 blue:0.31 alpha:0.45]
-            : [UIColor colorWithRed:0.55 green:0.92 blue:0.76 alpha:0.55];
-    }];
-    [self.tabBar insertSubview:self.selectedPill belowSubview:selBtn];
+    if (!CGRectEqualToRect(self.selectedPill.frame, pillFrame))
+        self.selectedPill.frame = pillFrame;
+    if (self.selectedPill.layer.cornerRadius != pillH / 2)
+        self.selectedPill.layer.cornerRadius = pillH / 2;
+    if (self.selectedPill.backgroundColor != pillColor)
+        self.selectedPill.backgroundColor = pillColor;
+    // Chỉ chèn khi chưa có trong tab bar hoặc đang nằm trên nút tab.
+    NSUInteger pillIdx = [self.tabBar.subviews indexOfObject:self.selectedPill];
+    NSUInteger selIdx = [self.tabBar.subviews indexOfObject:selBtn];
+    if (pillIdx == NSNotFound || pillIdx > selIdx)
+        [self.tabBar insertSubview:self.selectedPill belowSubview:selBtn];
     for (NSUInteger i = 0; i < self.tabDots.count; i++) {
         UIView *dot = self.tabDots[i];
         if (i >= buttons.count) {
-            dot.hidden = YES;
+            if (!dot.hidden) dot.hidden = YES;
             continue;
         }
-        dot.hidden = NO;
+        if (dot.hidden) dot.hidden = NO;
         UIView *button = buttons[i];
-        // Bỏ biểu tượng tab (kể cả biểu tượng hệ thống của nút More):
-        // chỉ còn chấm xanh ngọc + chữ tên tab.
         for (UIView *sub in button.subviews) {
-            if ([sub isKindOfClass:[UIImageView class]]) sub.hidden = YES;
+            if ([sub isKindOfClass:[UIImageView class]] && !sub.hidden) sub.hidden = YES;
         }
-        UILabel *label = [self titleLabelInButton:button];
-        CGFloat centerX = CGRectGetMidX(button.frame);
-        CGFloat centerY;
-        if (label) {
-            // Ngay phía trên chữ tên tab — không còn biểu tượng phía trên.
-            CGRect labelFrame = [button convertRect:label.frame toView:self.tabBar];
-            centerX = CGRectGetMidX(labelFrame);
-            centerY = CGRectGetMinY(labelFrame) - 11;
-        } else {
-            centerY = CGRectGetMaxY(button.frame) - 20;
-        }
+        // Chấm căn giữa tab, phía trên chữ, nằm gọn trong pill.
         BOOL selected = (i == selectedButton);
         CGFloat size = selected ? 13 : 12;
-        dot.frame = CGRectMake(centerX - size / 2, centerY - size / 2, size, size);
-        dot.layer.cornerRadius = size / 2;
-        // Màu chấm đúng hình mẫu: tab chọn xanh ngọc sáng, tab khác
-        // xanh nhạt (nền tối) / xám xanh (nền sáng mint).
-        dot.backgroundColor = selected
-            ? [UIColor colorWithRed:0.06 green:0.79 blue:0.55 alpha:1.0]
-            : [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
-                  return traits.userInterfaceStyle == UIUserInterfaceStyleDark
-                      ? [UIColor colorWithRed:0.73 green:0.85 blue:0.78 alpha:1.0]
-                      : [UIColor colorWithRed:0.36 green:0.48 blue:0.42 alpha:1.0];
-              }];
-        // Luôn nằm trên cùng, không bị nút tab/biểu tượng che.
-        [self.tabBar addSubview:dot];
-        [self.tabBar bringSubviewToFront:dot];
+        CGRect dotFrame = CGRectMake(CGRectGetMidX(button.frame) - size / 2,
+            CGRectGetMidY(button.frame) - 13 - size / 2, size, size);
+        if (!CGRectEqualToRect(dot.frame, dotFrame)) dot.frame = dotFrame;
+        if (dot.layer.cornerRadius != size / 2) dot.layer.cornerRadius = size / 2;
+        UIColor *color = selected ? selColor : unselColor;
+        if (dot.backgroundColor != color) dot.backgroundColor = color;
+        if (dot.superview != self.tabBar) {
+            [self.tabBar addSubview:dot];
+        } else if ([self.tabBar.subviews indexOfObject:dot] <
+                   [self.tabBar.subviews indexOfObject:button]) {
+            [self.tabBar bringSubviewToFront:dot];
+        }
     }
+    self.layingOutDots = NO;
 }
 
 @end
@@ -167,6 +178,15 @@
     TPSettingsViewController *settings = [[TPSettingsViewController alloc] init];
     UINavigationController *navSettings = [[UINavigationController alloc] initWithRootViewController:settings];
 
+    navPackages.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"Đã cài" image:nil tag:0];
+    navBackups.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"Kho" image:nil tag:1];
+    navCheck.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"Kiểm tra" image:nil tag:2];
+    navAppTweak.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"App" image:nil tag:3];
+    navHistory.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"Nhật ký" image:nil tag:4];
+    navSettings.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"Cài đặt" image:nil tag:5];
+    for (UINavigationController *nav in @[navPackages, navBackups, navCheck, navAppTweak, navHistory, navSettings]) {
+        nav.tabBarItem.titlePositionAdjustment = UIOffsetMake(0, 7);
+    }
     TPTabBarController *tabs = [[TPTabBarController alloc] init];
     tabs.viewControllers = @[navPackages, navBackups, navCheck, navAppTweak, navHistory, navSettings];
     self.window.rootViewController = tabs;
@@ -176,7 +196,7 @@
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         [ADLog checkForUpdatePackage:@"com.anhdang.tweakpacker"
-                      currentVersion:@"1.2.12"
+                      currentVersion:@"1.2.13"
                              repoURL:@"https://solmedia13.github.io/ad-repo/"];
     });
     return YES;

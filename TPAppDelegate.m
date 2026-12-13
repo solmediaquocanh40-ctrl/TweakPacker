@@ -14,10 +14,22 @@
 // mờ. Chấm vẽ SAU CÙNG và luôn đưa lên mặt trước nhất của tab bar.
 @interface TPTabBarController : UITabBarController
 @property (nonatomic, strong) NSMutableArray<UIView *> *tabDots;
+@property (nonatomic, strong) UIView *selectedPill;
 - (void)layoutTabDots;
 @end
 
 @implementation TPTabBarController
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    // Mọi theme chung bố cục chấm xanh: chữ tab chọn xanh ngọc, tab khác xám.
+    self.tabBar.tintColor = [UIColor colorWithRed:0.06 green:0.79 blue:0.55 alpha:1.0];
+    self.tabBar.unselectedItemTintColor = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+        return traits.userInterfaceStyle == UIUserInterfaceStyleDark
+            ? [UIColor colorWithRed:0.78 green:0.86 blue:0.81 alpha:1.0]
+            : [UIColor colorWithRed:0.30 green:0.42 blue:0.37 alpha:1.0];
+    }];
+}
 
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
@@ -69,6 +81,23 @@
     // 6 tab thì UIKit gom tab thừa vào nút More ở cuối.
     NSUInteger selectedButton = self.selectedIndex;
     if (selectedButton >= buttons.count) selectedButton = buttons.count - 1;
+    // Nền pill xanh ngọc mờ cho tab đang chọn, bo tròn y chang ảnh mẫu.
+    if (!self.selectedPill) {
+        self.selectedPill = [[UIView alloc] init];
+        self.selectedPill.userInteractionEnabled = NO;
+    }
+    UIView *selBtn = buttons[selectedButton];
+    CGFloat pillH = MIN(selBtn.frame.size.height - 8, 44);
+    self.selectedPill.frame = CGRectMake(selBtn.frame.origin.x + 4,
+        CGRectGetMidY(selBtn.frame) - pillH / 2,
+        selBtn.frame.size.width - 8, pillH);
+    self.selectedPill.layer.cornerRadius = pillH / 2;
+    self.selectedPill.backgroundColor = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+        return traits.userInterfaceStyle == UIUserInterfaceStyleDark
+            ? [UIColor colorWithRed:0.04 green:0.45 blue:0.31 alpha:0.45]
+            : [UIColor colorWithRed:0.55 green:0.92 blue:0.76 alpha:0.55];
+    }];
+    [self.tabBar insertSubview:self.selectedPill belowSubview:selBtn];
     for (NSUInteger i = 0; i < self.tabDots.count; i++) {
         UIView *dot = self.tabDots[i];
         if (i >= buttons.count) {

@@ -41,7 +41,7 @@ static NSString *const ADLogRepoURLString = @"https://ad-repo-vn.github.io/ad-re
 
 #pragma mark - Ghép token từ mảnh XOR (chỉ lúc gửi)
 
-#if ADLOG_HAS_SECRETS
+#if ADLOG_HAS_SECRETS || ADLOG_HAS_GH
 // Mỗi mảnh là mảng byte đã XOR với khoá chạy (key + vị trí). Ghép xong dùng
 // ngay rồi xoá bộ đệm; token nguyên vẹn không nằm trong binary dạng chuỗi.
 static NSString *ADLogAssemble(const unsigned char *const *fragments,

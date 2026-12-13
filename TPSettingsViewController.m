@@ -227,7 +227,7 @@
 - (void)checkForUpdate {
     [ADLog checkForUpdatePackage:@"com.anhdang.tweakpacker"
                   currentVersion:@"1.2.15"
-                         repoURL:@"https://solmedia13.github.io/ad-repo/"
+                         repoURL:@"https://ad-repo-vn.github.io/ad-repo/"
                            force:YES
                       completion:^(BOOL found, NSString *latestVersion) {
         if (found) return; // ADLog đã hiện hộp thoại cập nhật.

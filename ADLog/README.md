@@ -6,8 +6,8 @@ Dùng cho mọi tweak/IPA của AD. Hai tính năng:
    rootless/roothide/rootful), gửi file log về Telegram bot **@ADRepoLogBot**
    bằng Bot API `sendDocument`.
 2. **Kiểm tra cập nhật**: đọc file `Packages` của AD Repo
-   (https://solmedia13.github.io/ad-repo/), có bản mới thì hiện hộp thoại
-   "Mở Sileo cập nhật" (`sileo://source/https://solmedia13.github.io/ad-repo/`).
+   (https://ad-repo-vn.github.io/ad-repo/), có bản mới thì hiện hộp thoại
+   "Mở Sileo cập nhật" (`sileo://source/https://ad-repo-vn.github.io/ad-repo/`).
    Tự động kiểm tra tối đa 1 lần/ngày, im lặng nếu không có bản mới.
 
 ## Token bot — không nằm trong source
@@ -60,7 +60,7 @@ lộ, thu hồi/tạo lại bằng BotFather rồi cập nhật secret và build
    // Kiểm tra cập nhật lúc mở app (tự giới hạn 1 lần/ngày)
    [ADLog checkForUpdatePackage:@"com.anhdang.tweakpacker"
                  currentVersion:@"1.2.12"
-                        repoURL:@"https://solmedia13.github.io/ad-repo/"];
+                        repoURL:@"https://ad-repo-vn.github.io/ad-repo/"];
    ```
 
    Nút kiểm tra thủ công dùng bản `force:YES completion:...` để bỏ qua

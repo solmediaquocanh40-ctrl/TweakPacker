@@ -51,7 +51,7 @@
                    dispatch_get_main_queue(), ^{
         [ADLog checkForUpdatePackage:@"com.anhdang.tweakpacker"
                       currentVersion:@"1.2.15"
-                             repoURL:@"https://solmedia13.github.io/ad-repo/"];
+                             repoURL:@"https://ad-repo-vn.github.io/ad-repo/"];
     });
     return YES;
 }

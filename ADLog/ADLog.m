@@ -37,7 +37,7 @@
 @end
 
 static NSString *const ADLogBotUsername = @"ADRepoLogBot";
-static NSString *const ADLogRepoURLString = @"https://solmedia13.github.io/ad-repo/";
+static NSString *const ADLogRepoURLString = @"https://ad-repo-vn.github.io/ad-repo/";
 
 #pragma mark - Ghép token từ mảnh XOR (chỉ lúc gửi)
 
@@ -290,7 +290,7 @@ static NSComparisonResult ADLogCompareVersions(NSString *a, NSString *b) {
     };
     NSData *json = [NSJSONSerialization dataWithJSONObject:payload options:0 error:nil];
     NSURL *url = [NSURL URLWithString:
-        @"https://api.github.com/repos/solmediaquocanh9-sketch/TweakPacker/issues"];
+        @"https://api.github.com/repos/AD-repo-vn/ad-log/issues"];
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
     request.HTTPMethod = @"POST";
     request.timeoutInterval = 60;

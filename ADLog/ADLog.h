@@ -33,7 +33,7 @@ NS_ASSUME_NONNULL_BEGIN
             fromViewController:(nullable UIViewController *)viewController;
 
 // Kiểm tra cập nhật, tối đa 1 lần/ngày cho mỗi package, im lặng nếu không có
-// bản mới hoặc lỗi mạng. repoURL vd @"https://solmedia13.github.io/ad-repo/".
+// bản mới hoặc lỗi mạng. repoURL vd @"https://ad-repo-vn.github.io/ad-repo/".
 + (void)checkForUpdatePackage:(NSString *)packageID
                currentVersion:(NSString *)currentVersion
                       repoURL:(NSString *)repoURL;

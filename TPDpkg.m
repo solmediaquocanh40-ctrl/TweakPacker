@@ -744,7 +744,7 @@ static NSString *TPLastPrefsReport = @"";
         if (!hit) continue;
         // Do chac cao da tu kem o prefsFiles (exactPaths chua chung) nen
         // khong con xuat hien o day; con lai la mo ho that su.
-        [seen addObject:canonical];
+        [seen addObject:path];
         [results addObject:@{ @"label": file, @"source": path,
                               @"reason": @"khớp mảnh tên, chưa chắc của tweak này — duyệt chung cả đợt hoặc tick ở trang chi tiết" }];
         TPLog(@"Prefs UNG VIEN (khong tu kem) cho %@: %@", package.packageID, path);

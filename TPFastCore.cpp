@@ -1,15 +1,23 @@
 #include "TPFastCore.h"
-#include <filesystem>
-#include <system_error>
-extern "C" unsigned long long TPFastDirectorySize(const char *path) {
-    if (!path) return 0;
-    std::error_code ec;
-    std::filesystem::path root(path);
-    if (std::filesystem::is_regular_file(root, ec)) return (unsigned long long)std::filesystem::file_size(root, ec);
+#include <dirent.h>
+#include <sys/stat.h>
+#include <string>
+static unsigned long long scan(const std::string &path) {
+    struct stat st;
+    if (lstat(path.c_str(), &st) != 0) return 0;
+    if (S_ISREG(st.st_mode)) return (unsigned long long)st.st_size;
+    if (!S_ISDIR(st.st_mode)) return 0;
     unsigned long long total = 0;
-    for (auto it = std::filesystem::recursive_directory_iterator(root, std::filesystem::directory_options::skip_permission_denied, ec);
-         !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
-        if (it->is_regular_file(ec)) total += (unsigned long long)it->file_size(ec);
+    DIR *dir = opendir(path.c_str());
+    if (!dir) return 0;
+    while (dirent *entry = readdir(dir)) {
+        std::string name = entry->d_name;
+        if (name == "." || name == "..") continue;
+        total += scan(path + "/" + name);
     }
+    closedir(dir);
     return total;
+}
+extern "C" unsigned long long TPFastDirectorySize(const char *path) {
+    return path ? scan(path) : 0;
 }

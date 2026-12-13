@@ -42,11 +42,9 @@
     [self.view setNeedsLayout];
 }
 
-- (void)tabBar:(UITabBar *)tabBar didSelectItem:(UITabBarItem *)item {
-    [super tabBar:tabBar didSelectItem:item];
-    // Đổi tab: vẽ lại chấm ngay ở vòng layout kế tiếp.
-    dispatch_async(dispatch_get_main_queue(), ^{ [self layoutTabDots]; });
-}
+// KHÔNG ghi đè tabBar:didSelectItem: — UITabBarController tự làm delegate
+// nội bộ của tab bar, chen vào đường chọn tab làm app văng khi ấn tab khác
+// (1.2.13). Đổi tab tự kích hoạt layout, viewDidLayoutSubviews vẽ lại chấm.
 
 // Nhãn chữ tên tab nằm trong nút tab: tìm UILabel thấp nhất trong nút.
 - (UILabel *)titleLabelInButton:(UIView *)button {
@@ -130,9 +128,9 @@
         }
         if (dot.hidden) dot.hidden = NO;
         UIView *button = buttons[i];
-        for (UIView *sub in button.subviews) {
-            if ([sub isKindOfClass:[UIImageView class]] && !sub.hidden) sub.hidden = YES;
-        }
+        // KHÔNG ẩn UIImageView trong vòng layout: UIKit bật lại ảnh nút
+        // More khi layout nút, nuôi vòng layout bất đồng bộ. Icon tab đã
+        // image:nil từ đầu nên không cần ẩn.
         // Chấm căn giữa tab, phía trên chữ, nằm gọn trong pill.
         BOOL selected = (i == selectedButton);
         CGFloat size = selected ? 13 : 12;
@@ -184,8 +182,18 @@
     navAppTweak.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"App" image:nil tag:3];
     navHistory.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"Nhật ký" image:nil tag:4];
     navSettings.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"Cài đặt" image:nil tag:5];
-    for (UINavigationController *nav in @[navPackages, navBackups, navCheck, navAppTweak, navHistory, navSettings]) {
+    // Nhãn tab ngắn chốt ở CẢ nav lẫn root VC: title dài của root VC
+    // (vd "TweakPacker") từng ghi đè nhãn "Đã cài" trên tab bar.
+    NSArray<NSString *> *tabTitles = @[@"Đã cài", @"Kho", @"Kiểm tra", @"App", @"Nhật ký", @"Cài đặt"];
+    NSArray<UINavigationController *> *navs = @[navPackages, navBackups, navCheck, navAppTweak, navHistory, navSettings];
+    for (NSUInteger i = 0; i < navs.count; i++) {
+        UINavigationController *nav = navs[i];
+        nav.tabBarItem.title = tabTitles[i];
+        nav.tabBarItem.image = nil;
         nav.tabBarItem.titlePositionAdjustment = UIOffsetMake(0, 7);
+        nav.topViewController.tabBarItem.title = tabTitles[i];
+        nav.topViewController.tabBarItem.image = nil;
+        nav.topViewController.tabBarItem.titlePositionAdjustment = UIOffsetMake(0, 7);
     }
     TPTabBarController *tabs = [[TPTabBarController alloc] init];
     tabs.viewControllers = @[navPackages, navBackups, navCheck, navAppTweak, navHistory, navSettings];
@@ -196,7 +204,7 @@
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         [ADLog checkForUpdatePackage:@"com.anhdang.tweakpacker"
-                      currentVersion:@"1.2.13"
+                      currentVersion:@"1.2.14"
                              repoURL:@"https://solmedia13.github.io/ad-repo/"];
     });
     return YES;

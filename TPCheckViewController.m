@@ -43,7 +43,7 @@
 - (instancetype)init {
     self = [super initWithStyle:UITableViewStyleInsetGrouped];
     if (self) {
-        self.title = @"Kiểm tra .deb";
+        self.navigationItem.title = @"Kiểm tra .deb";
         self.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"Kiểm tra"
                                                         image:nil
                                                           tag:2];

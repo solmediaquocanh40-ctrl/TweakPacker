@@ -15,7 +15,7 @@
 - (instancetype)init {
     self = [super initWithStyle:UITableViewStyleInsetGrouped];
     if (self) {
-        self.title = @"Nhật ký";
+        self.navigationItem.title = @"Nhật ký";
         self.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"Nhật ký" image:nil tag:2];
     }
     return self;

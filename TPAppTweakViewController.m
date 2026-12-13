@@ -29,7 +29,7 @@
 - (instancetype)init {
     self = [super initWithStyle:UITableViewStyleGrouped];
     if (self) {
-        self.title = @"App & Tweak";
+        self.navigationItem.title = @"App & Tweak";
         self.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"App" image:nil tag:4];
         _mode = 0;
         _visibleSections = @[];

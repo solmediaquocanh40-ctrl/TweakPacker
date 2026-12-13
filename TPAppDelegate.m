@@ -8,10 +8,10 @@
 #import "TPTheme.h"
 #import "ADLog/ADLog.h"
 
-// Tab bar đúng ảnh mô tả: chấm tròn xanh ngọc nằm GIỮA biểu tượng và chữ
-// tên tab, căn giữa theo từng tab (kể cả nút More). Tab đang chọn chấm
-// sáng ngọc lục bảo, tab khác chấm xanh ngọc mờ. Chấm vẽ SAU CÙNG và luôn
-// đưa lên mặt trước nhất của tab bar — bản trước chấm bị nút tab che mất.
+// Tab bar theo ý anh: BỎ biểu tượng tròn/vuông của tab, chỉ giữ chấm
+// tròn xanh ngọc trên chữ tên tab, căn giữa theo từng tab (kể cả nút
+// More). Tab đang chọn chấm sáng ngọc lục bảo, tab khác chấm xanh ngọc
+// mờ. Chấm vẽ SAU CÙNG và luôn đưa lên mặt trước nhất của tab bar.
 @interface TPTabBarController : UITabBarController
 @property (nonatomic, strong) NSMutableArray<UIView *> *tabDots;
 - (void)layoutTabDots;
@@ -77,11 +77,16 @@
         }
         dot.hidden = NO;
         UIView *button = buttons[i];
+        // Bỏ biểu tượng tab (kể cả biểu tượng hệ thống của nút More):
+        // chỉ còn chấm xanh ngọc + chữ tên tab.
+        for (UIView *sub in button.subviews) {
+            if ([sub isKindOfClass:[UIImageView class]]) sub.hidden = YES;
+        }
         UILabel *label = [self titleLabelInButton:button];
         CGFloat centerX = CGRectGetMidX(button.frame);
         CGFloat centerY;
         if (label) {
-            // Ngay phía trên chữ tên tab, dưới biểu tượng — như ảnh mẫu.
+            // Ngay phía trên chữ tên tab — không còn biểu tượng phía trên.
             CGRect labelFrame = [button convertRect:label.frame toView:self.tabBar];
             centerX = CGRectGetMidX(labelFrame);
             centerY = CGRectGetMinY(labelFrame) - 5;
@@ -109,7 +114,7 @@
     self.window = [[UIWindow alloc] initWithFrame:[[UIScreen mainScreen] bounds]];
 
     TPPackageListViewController *packages = [[TPPackageListViewController alloc] init];
-    packages.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"Đã cài" image:[UIImage systemImageNamed:@"list.bullet"] tag:0];
+    packages.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"Đã cài" image:nil tag:0];
     UINavigationController *navPackages = [[UINavigationController alloc] initWithRootViewController:packages];
 
     TPBackupListViewController *backups = [[TPBackupListViewController alloc] init];
@@ -136,7 +141,7 @@
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         [ADLog checkForUpdatePackage:@"com.anhdang.tweakpacker"
-                      currentVersion:@"1.2.11"
+                      currentVersion:@"1.2.12"
                              repoURL:@"https://solmedia13.github.io/ad-repo/"];
     });
     return YES;

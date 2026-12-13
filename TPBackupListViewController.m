@@ -75,7 +75,7 @@
     if (self) {
         self.title = @"Kho backup";
         self.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"Kho backup"
-            image:[UIImage systemImageNamed:@"archivebox"] tag:1];
+            image:nil tag:1];
         _sections = @[]; _allItems = @[]; _restoreEntries = @[]; _allRestoreEntries = @[]; _repos = @[];
         _selectedEntryKeys = [NSMutableSet set];
         _expandedSections = [NSMutableSet set];

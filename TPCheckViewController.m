@@ -45,7 +45,7 @@
     if (self) {
         self.title = @"Kiểm tra .deb";
         self.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"Kiểm tra .deb"
-                                                        image:[UIImage systemImageNamed:@"checkmark.shield"]
+                                                        image:nil
                                                           tag:2];
         self.khoItems = @[];
         self.expandedSections = [NSMutableSet set];

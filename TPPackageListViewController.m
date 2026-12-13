@@ -191,7 +191,7 @@
     self.title = @"TweakPacker";
     self.tableView.rowHeight = 64; // hàng đều nhau, icon không phình hàng
     self.tableView.estimatedRowHeight = 64;
-    self.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"Đã cài" image:[UIImage systemImageNamed:@"list.bullet"] tag:0];
+    self.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"Đã cài" image:nil tag:0];
     self.allPackages = @[];
     self.visiblePackages = @[];
     self.selectedIDs = [NSMutableSet set];

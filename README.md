@@ -11,6 +11,8 @@ Sao lưu và khôi phục tweak đã cài trên máy jailbreak.
 - **Kho backup / Kho restore**: quản lý các đợt sao lưu, lọc theo dạng máy, xoá từng mục, nhiều mục hoặc tất cả.
 - **Repo Sileo**: xuất và nhập danh sách repo dạng .txt hoặc .zip, tick chọn từng repo, kèm danh sách repo vào file nén backup.
 - **App & Tweak**: xem tweak nào đang tiêm vào app nào.
+- **Báo cáo lỗi**: gửi file log kèm thông tin máy ngay trong app (mục Cài đặt) để được kiểm tra và sửa lỗi.
+- **Kiểm tra cập nhật**: tự kiểm tra bản mới từ AD Repo khi mở app, có bản mới sẽ báo và mở Sileo để cập nhật.
 - Giao diện tiếng Việt, hỗ trợ máy rootless, roothide và rootful.
 
 ## Cài đặt

@@ -6,6 +6,7 @@
 #import "TPHistoryViewController.h"
 #import "TPSettingsViewController.h"
 #import "TPTheme.h"
+#import "ADLog/ADLog.h"
 
 @implementation TPAppDelegate
 
@@ -36,6 +37,13 @@
     self.window.rootViewController = tabs;
     [TPTheme applyTintToWindow:self.window];
     [self.window makeKeyAndVisible];
+    // Kiểm tra cập nhật từ AD Repo: tối đa 1 lần/ngày, im lặng nếu không có bản mới.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        [ADLog checkForUpdatePackage:@"com.anhdang.tweakpacker"
+                      currentVersion:@"1.2.9"
+                             repoURL:@"https://solmedia13.github.io/ad-repo/"];
+    });
     return YES;
 }
 

@@ -2,3 +2,4 @@ packages/
 .theos/
 *.deb
 build-out*/
+ADLog/ADLogSecrets.h

@@ -6,11 +6,14 @@
 #import "TPHelperClient.h"
 #import "TPScheme.h"
 #import "TPDpkg.h"
+#import "ADLog/ADLog.h"
 #import <PhotosUI/PhotosUI.h>
 
 @interface TPSettingsViewController () <PHPickerViewControllerDelegate>
 - (void)pickBackgroundImage;
 - (void)shareLog;
+- (void)reportError;
+- (void)checkForUpdate;
 @end
 
 @implementation TPSettingsViewController
@@ -43,7 +46,7 @@
         return rows;
     }
     if (section == 1) return 2;
-    return 5;
+    return 7;
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
@@ -95,7 +98,7 @@
     } else {
         if (indexPath.row == 0) {
             cell.textLabel.text = @"Phiên bản TweakPacker";
-            cell.detailTextLabel.text = @"1.2.8";
+            cell.detailTextLabel.text = @"1.2.9";
             cell.selectionStyle = UITableViewCellSelectionStyleNone;
         } else if (indexPath.row == 1) {
             cell.textLabel.text = @"Dạng máy hiện tại";
@@ -112,6 +115,17 @@
             cell.detailTextLabel.text = TPLogFilePath();
             cell.detailTextLabel.numberOfLines = 0;
             cell.textLabel.textColor = [UIColor systemBlueColor];
+        } else if (indexPath.row == 4) {
+            cell.textLabel.text = @"Báo cáo lỗi";
+            cell.detailTextLabel.text = @"Gửi file log kèm thông tin máy để được kiểm tra và sửa lỗi";
+            cell.detailTextLabel.numberOfLines = 0;
+            cell.textLabel.textColor = [UIColor systemBlueColor];
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        } else if (indexPath.row == 5) {
+            cell.textLabel.text = @"Kiểm tra cập nhật";
+            cell.detailTextLabel.text = @"Kiểm tra bản mới từ AD Repo";
+            cell.textLabel.textColor = [UIColor systemBlueColor];
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         } else {
             cell.textLabel.text = @"Xoá cache khởi động";
             cell.detailTextLabel.text = [NSString stringWithFormat:
@@ -151,6 +165,10 @@
     } else if (indexPath.section == 2 && indexPath.row == 3) {
         [self shareLog];
     } else if (indexPath.section == 2 && indexPath.row == 4) {
+        [self reportError];
+    } else if (indexPath.section == 2 && indexPath.row == 5) {
+        [self checkForUpdate];
+    } else if (indexPath.section == 2 && indexPath.row == 6) {
         UIAlertController *confirm = [UIAlertController
             alertControllerWithTitle:@"Xoá cache khởi động?"
                              message:[NSString stringWithFormat:
@@ -190,6 +208,37 @@
             [TPTheme applyToTableView:self.tableView];
             [self.tableView reloadData];
         });
+    }];
+}
+
+- (void)reportError {
+    NSString *logText = [NSString stringWithContentsOfFile:TPLogFilePath()
+                                                  encoding:NSUTF8StringEncoding error:nil];
+    NSString *extra = [NSString stringWithFormat:@"Dạng máy (app nhận diện): %@ • Helper root: %@",
+                       [TPSchemeUtil nameForScheme:[TPSchemeUtil deviceScheme]],
+                       [TPHelperClient helperStatusText]];
+    [ADLog reportErrorWithPackage:@"com.anhdang.tweakpacker"
+                          version:@"1.2.9"
+                          logText:logText
+                        extraInfo:extra
+               fromViewController:self];
+}
+
+- (void)checkForUpdate {
+    [ADLog checkForUpdatePackage:@"com.anhdang.tweakpacker"
+                  currentVersion:@"1.2.9"
+                         repoURL:@"https://solmedia13.github.io/ad-repo/"
+                           force:YES
+                      completion:^(BOOL found, NSString *latestVersion) {
+        if (found) return; // ADLog đã hiện hộp thoại cập nhật.
+        NSString *message = latestVersion.length
+            ? [NSString stringWithFormat:@"Bạn đang dùng bản mới nhất (%@).", latestVersion]
+            : @"Chưa kiểm tra được (mạng hoặc repo). Thử lại sau nhé.";
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Kiểm tra cập nhật"
+                                                                       message:message
+                                                                preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+        [self presentViewController:alert animated:YES completion:nil];
     }];
 }
 

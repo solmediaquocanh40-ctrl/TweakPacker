@@ -9,6 +9,11 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Generate ADLog secrets (from GitHub secret, never committed)
+        env:
+          ADLOG_BOT_TOKEN: ${{ secrets.ADLOG_BOT_TOKEN }}
+          ADLOG_CHAT_ID: ${{ secrets.ADLOG_CHAT_ID }}
+        run: python3 ADLog/tools/gen_adlog_secrets.py
       - name: Install Theos
         run: |
           export THEOS=~/theos
@@ -24,13 +29,18 @@ jobs:
           make package FINALPACKAGE=1
       - uses: actions/upload-artifact@v4
         with:
-          name: TweakPacker-1.2.8-rootful
+          name: TweakPacker-1.2.9-rootful
           path: packages/*.deb
 
   rootless:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Generate ADLog secrets (from GitHub secret, never committed)
+        env:
+          ADLOG_BOT_TOKEN: ${{ secrets.ADLOG_BOT_TOKEN }}
+          ADLOG_CHAT_ID: ${{ secrets.ADLOG_CHAT_ID }}
+        run: python3 ADLog/tools/gen_adlog_secrets.py
       - name: Install Theos
         run: |
           export THEOS=~/theos
@@ -46,13 +56,18 @@ jobs:
           make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
       - uses: actions/upload-artifact@v4
         with:
-          name: TweakPacker-1.2.8-rootless
+          name: TweakPacker-1.2.9-rootless
           path: packages/*.deb
 
   roothide:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Generate ADLog secrets (from GitHub secret, never committed)
+        env:
+          ADLOG_BOT_TOKEN: ${{ secrets.ADLOG_BOT_TOKEN }}
+          ADLOG_CHAT_ID: ${{ secrets.ADLOG_CHAT_ID }}
+        run: python3 ADLog/tools/gen_adlog_secrets.py
       - name: Install Theos (RootHide fork)
         run: |
           export THEOS=~/theos
@@ -68,5 +83,5 @@ jobs:
           make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=roothide
       - uses: actions/upload-artifact@v4
         with:
-          name: TweakPacker-1.2.8-roothide
+          name: TweakPacker-1.2.9-roothide
           path: packages/*.deb

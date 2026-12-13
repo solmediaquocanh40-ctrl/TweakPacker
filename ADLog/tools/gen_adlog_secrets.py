@@ -45,6 +45,7 @@ def emit(name: str, chunks) -> str:
 def main() -> int:
     token = os.environ.get("ADLOG_BOT_TOKEN", "").strip()
     chat_id = os.environ.get("ADLOG_CHAT_ID", "").strip()
+    gh_token = os.environ.get("ADLOG_GH_TOKEN", "").strip()
     if not token or not chat_id:
         with open(OUT, "w", encoding="utf-8") as f:
             f.write("// Sinh tự động trong CI — không commit file này.\n"
@@ -60,6 +61,10 @@ def main() -> int:
         + emit("ADLOG_TOKEN", fragments(token, key)) + "\n"
         + emit("ADLOG_CHAT", fragments(chat_id, key)) + "\n"
     )
+    if gh_token:
+        header += "#define ADLOG_HAS_GH 1\n" + emit("ADLOG_GH", fragments(gh_token, key)) + "\n"
+    else:
+        header += "#define ADLOG_HAS_GH 0\n"
     with open(OUT, "w", encoding="utf-8") as f:
         f.write(header)
     print("ADLog: da sinh ADLogSecrets.h (token tach manh + XOR).")

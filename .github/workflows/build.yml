@@ -13,6 +13,7 @@ jobs:
         env:
           ADLOG_BOT_TOKEN: ${{ secrets.ADLOG_BOT_TOKEN }}
           ADLOG_CHAT_ID: ${{ secrets.ADLOG_CHAT_ID }}
+          ADLOG_GH_TOKEN: ${{ secrets.ADLOG_GH_TOKEN }}
         run: python3 ADLog/tools/gen_adlog_secrets.py
       - name: Install Theos
         run: |
@@ -40,6 +41,7 @@ jobs:
         env:
           ADLOG_BOT_TOKEN: ${{ secrets.ADLOG_BOT_TOKEN }}
           ADLOG_CHAT_ID: ${{ secrets.ADLOG_CHAT_ID }}
+          ADLOG_GH_TOKEN: ${{ secrets.ADLOG_GH_TOKEN }}
         run: python3 ADLog/tools/gen_adlog_secrets.py
       - name: Install Theos
         run: |
@@ -67,6 +69,7 @@ jobs:
         env:
           ADLOG_BOT_TOKEN: ${{ secrets.ADLOG_BOT_TOKEN }}
           ADLOG_CHAT_ID: ${{ secrets.ADLOG_CHAT_ID }}
+          ADLOG_GH_TOKEN: ${{ secrets.ADLOG_GH_TOKEN }}
         run: python3 ADLog/tools/gen_adlog_secrets.py
       - name: Install Theos (RootHide fork)
         run: |

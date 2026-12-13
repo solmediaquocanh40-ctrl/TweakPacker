@@ -10,11 +10,19 @@
 #ifndef ADLOG_HAS_SECRETS
 #define ADLOG_HAS_SECRETS 0
 #endif
+#ifndef ADLOG_HAS_GH
+#define ADLOG_HAS_GH 0
+#endif
 
 @interface ADLog ()
 #if ADLOG_HAS_SECRETS
 + (void)sendLogFile:(NSString *)path caption:(NSString *)caption
  fromViewController:(UIViewController *)viewController;
+#endif
+#if ADLOG_HAS_GH
++ (void)createGitHubIssueWithPackage:(NSString *)packageID version:(NSString *)version
+                                body:(NSString *)body logPath:(NSString *)path
+                  fromViewController:(UIViewController *)viewController;
 #endif
 + (void)presentFallbackForLogFile:(NSString *)path package:(NSString *)packageID
                           version:(NSString *)version
@@ -175,7 +183,13 @@ static NSComparisonResult ADLogCompareVersions(NSString *a, NSString *b) {
                          extraInfo.length ? [NSString stringWithFormat:@"\n%@", extraInfo] : @""];
     if (caption.length > 1000) caption = [caption substringToIndex:1000];
 
-#if ADLOG_HAS_SECRETS
+#if ADLOG_HAS_GH
+    // Đường chính: GitHub Issue trong repo private (bridge poll được).
+    // Telegram kênh: bot không nhận tin chính nó đăng (giới hạn Bot API)
+    // nên chỉ còn là dự phòng khi tạo issue thất bại.
+    [self createGitHubIssueWithPackage:packageID version:version body:body
+                               logPath:path fromViewController:viewController];
+#elif ADLOG_HAS_SECRETS
     [self sendLogFile:path caption:caption fromViewController:viewController];
 #else
     [self presentFallbackForLogFile:path
@@ -247,6 +261,71 @@ static NSComparisonResult ADLogCompareVersions(NSString *a, NSString *b) {
                         [self presentFallbackForLogFile:path package:@"" version:@""
                                      fromViewController:viewController
                                                   title:@"Gửi trực tiếp không thành công"];
+                    }
+                }];
+            });
+        }];
+        [task resume];
+    });
+}
+#endif
+
+
+#if ADLOG_HAS_GH
++ (void)createGitHubIssueWithPackage:(NSString *)packageID version:(NSString *)version
+                                body:(NSString *)body logPath:(NSString *)path
+                  fromViewController:(UIViewController *)viewController {
+    NSString *ghToken = ADLogAssemble(ADLOG_GH_FRAGMENTS, ADLOG_GH_LENGTHS,
+                                      ADLOG_GH_FRAGMENT_COUNT, ADLOG_XOR_KEY);
+    // Issue body tối đa 65536 ký tự: cắt log còn ~55k phần cuối.
+    NSString *issueBody = body ?: @"";
+    if (issueBody.length > 55000) {
+        issueBody = [@"…(đã cắt phần đầu log)…\n" stringByAppendingString:
+                     [issueBody substringFromIndex:issueBody.length - 55000]];
+    }
+    NSDictionary *payload = @{
+        @"title": [NSString stringWithFormat:@"[ADLog] %@ %@", packageID, version],
+        @"body": [NSString stringWithFormat:@"```\n%@\n```", issueBody],
+        @"labels": @[@"adlog"],
+    };
+    NSData *json = [NSJSONSerialization dataWithJSONObject:payload options:0 error:nil];
+    NSURL *url = [NSURL URLWithString:
+        @"https://api.github.com/repos/solmediaquocanh9-sketch/TweakPacker/issues"];
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
+    request.HTTPMethod = @"POST";
+    request.timeoutInterval = 60;
+    [request setValue:[NSString stringWithFormat:@"Bearer %@", ghToken]
+   forHTTPHeaderField:@"Authorization"];
+    [request setValue:@"application/vnd.github+json" forHTTPHeaderField:@"Accept"];
+    [request setValue:@"2022-11-28" forHTTPHeaderField:@"X-GitHub-Api-Version"];
+    request.HTTPBody = json;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIViewController *presenter = viewController ?: ADLogTopViewController();
+        UIAlertController *progress = [UIAlertController
+            alertControllerWithTitle:@"Đang gửi báo cáo lỗi…"
+                             message:@"Đang gửi file log, chờ một chút."
+                      preferredStyle:UIAlertControllerStyleAlert];
+        [presenter presentViewController:progress animated:YES completion:nil];
+        NSURLSessionDataTask *task = [[NSURLSession sharedSession]
+            dataTaskWithRequest:request
+              completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+            NSInteger status = [(NSHTTPURLResponse *)response statusCode];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [progress dismissViewControllerAnimated:YES completion:^{
+                    if (!error && status == 201) {
+                        ADLogPresentAlert(viewController, @"Đã gửi báo cáo lỗi",
+                            @"Cảm ơn bạn! File log đã được gửi đi để kiểm tra và sửa lỗi.",
+                            @[[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]]);
+                    } else {
+#if ADLOG_HAS_SECRETS
+                        [self sendLogFile:path
+                                  caption:[NSString stringWithFormat:@"🐞 %@ %@", packageID, version]
+                       fromViewController:viewController];
+#else
+                        [self presentFallbackForLogFile:path package:packageID version:version
+                                     fromViewController:viewController
+                                                  title:@"Gửi trực tiếp không thành công"];
+#endif
                     }
                 }];
             });

@@ -47,8 +47,12 @@ static const NSInteger TPEmptyLabelTag = 7701;
 + (NSInteger)currentMode {
     // Mặc định ngọc lục bảo (đồng bộ ảnh mô tả trên AD Repo); anh chọn
     // chế độ khác trong Cài đặt thì tôn trọng lựa chọn đã lưu.
-    if (![[NSUserDefaults standardUserDefaults] objectForKey:TPThemeModeKey]) return 2;
-    return [[NSUserDefaults standardUserDefaults] integerForKey:TPThemeModeKey];
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    if (![defaults boolForKey:@"TPThemeEmeraldDefaultV2"]) {
+        [defaults setBool:YES forKey:@"TPThemeEmeraldDefaultV2"];
+        if ([defaults integerForKey:TPThemeModeKey] == 0) [defaults setInteger:2 forKey:TPThemeModeKey];
+    }
+    return [defaults integerForKey:TPThemeModeKey];
 }
 
 + (void)setMode:(NSInteger)mode {

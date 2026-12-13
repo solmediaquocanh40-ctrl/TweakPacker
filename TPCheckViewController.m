@@ -44,8 +44,8 @@
     self = [super initWithStyle:UITableViewStyleInsetGrouped];
     if (self) {
         self.navigationItem.title = @"Kiểm tra .deb";
-        self.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"Kiểm tra"
-                                                        image:nil
+        self.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"Kiểm tra .deb"
+                                                        image:[UIImage systemImageNamed:@"checkmark.shield"]
                                                           tag:2];
         self.khoItems = @[];
         self.expandedSections = [NSMutableSet set];

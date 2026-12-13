@@ -74,8 +74,8 @@
     self = [super initWithStyle:UITableViewStyleInsetGrouped];
     if (self) {
         self.navigationItem.title = @"Kho backup";
-        self.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"Kho"
-            image:nil tag:1];
+        self.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"Kho backup"
+            image:[UIImage systemImageNamed:@"archivebox"] tag:1];
         _sections = @[]; _allItems = @[]; _restoreEntries = @[]; _allRestoreEntries = @[]; _repos = @[];
         _selectedEntryKeys = [NSMutableSet set];
         _expandedSections = [NSMutableSet set];

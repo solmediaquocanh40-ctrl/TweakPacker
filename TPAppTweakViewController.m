@@ -30,7 +30,7 @@
     self = [super initWithStyle:UITableViewStyleGrouped];
     if (self) {
         self.navigationItem.title = @"App & Tweak";
-        self.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"App" image:nil tag:4];
+        self.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"App & Tweak" image:[UIImage systemImageNamed:@"puzzlepiece.extension"] tag:3];
         _mode = 0;
         _visibleSections = @[];
     }

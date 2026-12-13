@@ -21,7 +21,7 @@ static const NSInteger TPEmptyLabelTag = 7701;
     [self refresh];
 }
 - (void)refresh {
-    BOOL dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+    BOOL dark = self.mode != 8 && self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
     NSArray *light, *darkColors;
     switch (self.mode) {
         case 3: light=@[(id)[UIColor colorWithRed:.86 green:.93 blue:1 alpha:1].CGColor,(id)[UIColor colorWithRed:.72 green:.85 blue:1 alpha:1].CGColor];
@@ -32,7 +32,7 @@ static const NSInteger TPEmptyLabelTag = 7701;
                 darkColors=@[(id)[UIColor colorWithRed:.20 green:.10 blue:.02 alpha:1].CGColor,(id)[UIColor colorWithRed:.32 green:.16 blue:.03 alpha:1].CGColor]; break;
         case 6: light=@[(id)[UIColor colorWithRed:1 green:.89 blue:.94 alpha:1].CGColor,(id)[UIColor colorWithRed:1 green:.78 blue:.87 alpha:1].CGColor];
                 darkColors=@[(id)[UIColor colorWithRed:.20 green:.05 blue:.12 alpha:1].CGColor,(id)[UIColor colorWithRed:.32 green:.08 blue:.20 alpha:1].CGColor]; break;
-        default: light=@[(id)[UIColor colorWithRed:.90 green:.98 blue:.93 alpha:1].CGColor,(id)[UIColor colorWithRed:.78 green:.95 blue:.86 alpha:1].CGColor];
+        default: light=@[(id)[UIColor colorWithRed:.89 green:.98 blue:.93 alpha:1].CGColor,(id)[UIColor colorWithRed:.76 green:.95 blue:.85 alpha:1].CGColor];
                  darkColors=@[(id)[UIColor colorWithRed:.015 green:.13 blue:.09 alpha:1].CGColor,(id)[UIColor colorWithRed:.005 green:.07 blue:.045 alpha:1].CGColor]; break;
     }
     CAGradientLayer *layer = (CAGradientLayer *)self.layer;
@@ -61,7 +61,7 @@ static const NSInteger TPEmptyLabelTag = 7701;
 }
 
 + (NSArray<NSString *> *)modeNames {
-    return @[@"Theo hệ thống", @"Đen tuyền", @"Ngọc lục bảo", @"Xanh dương", @"Tím", @"Cam", @"Hồng", @"Ảnh tuỳ chọn"];
+    return @[@"Theo hệ thống", @"Đen tuyền", @"Ngọc lục bảo", @"Xanh dương", @"Tím", @"Cam", @"Hồng", @"Ảnh tuỳ chọn", @"Sáng mint"];
 }
 
 #pragma mark - Ảnh nền
@@ -96,6 +96,8 @@ static const NSInteger TPEmptyLabelTag = 7701;
     switch (mode) {
         case 1:
             return [UIColor blackColor];
+        case 8:
+            return [UIColor colorWithRed:0.87 green:0.97 blue:0.92 alpha:1.0];
         case 2:
             return [self dynamicColorWithLight:[UIColor colorWithRed:0.87 green:0.97 blue:0.92 alpha:1.0]
                                           dark:[UIColor colorWithRed:0.01 green:0.10 blue:0.07 alpha:1.0]];
@@ -118,7 +120,7 @@ static const NSInteger TPEmptyLabelTag = 7701;
 
 + (UIColor *)accentColorForMode:(NSInteger)mode {
     switch (mode) {
-        case 2: return [UIColor colorWithRed:0.05 green:0.65 blue:0.45 alpha:1.0];
+        case 2: case 8: return [UIColor colorWithRed:0.02 green:0.72 blue:0.47 alpha:1.0];
         case 3: return [UIColor systemBlueColor];
         case 4: return [UIColor systemPurpleColor];
         case 5: return [UIColor systemOrangeColor];
@@ -130,7 +132,8 @@ static const NSInteger TPEmptyLabelTag = 7701;
 + (void)applyTintToWindow:(UIWindow *)window {
     NSInteger mode = [self currentMode];
     window.tintColor = [self accentColorForMode:mode];
-    if (mode >= 2 && mode <= 6) {
+    window.overrideUserInterfaceStyle = (mode == 8) ? UIUserInterfaceStyleLight : UIUserInterfaceStyleUnspecified;
+    if ((mode >= 2 && mode <= 6) || mode == 8) {
         UIColor *bar = [self dynamicColorWithLight:[UIColor colorWithRed:0.88 green:0.97 blue:0.92 alpha:0.82]
                                               dark:[UIColor colorWithRed:0.02 green:0.16 blue:0.11 alpha:0.82]];
         UITabBarAppearance *tabAppearance = [[UITabBarAppearance alloc] init];
@@ -189,14 +192,15 @@ static const NSInteger TPEmptyLabelTag = 7701;
     }
     NSInteger mode = [self currentMode];
     if (mode == 7) mode = 0;
-    if (mode >= 2 && mode <= 6) {
-        // Gradient + thẻ/hàng trong suốt nhẹ như ảnh mô tả.
+    if ((mode >= 2 && mode <= 6) || mode == 8) {
+        // Gradient + thẻ/hàng trong suốt nhẹ như ảnh mô tả. Sáng mint: thẻ trắng rõ.
         tableView.backgroundColor = [UIColor clearColor];
         TPGradientView *gradient = [[TPGradientView alloc] initWithFrame:tableView.bounds];
         gradient.mode = mode;
         gradient.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         tableView.backgroundView = gradient;
-        UIColor *card = [self dynamicColorWithLight:[[UIColor whiteColor] colorWithAlphaComponent:0.72]
+        UIColor *card = (mode == 8) ? [[UIColor whiteColor] colorWithAlphaComponent:0.92]
+            : [self dynamicColorWithLight:[[UIColor whiteColor] colorWithAlphaComponent:0.72]
                                                dark:[UIColor colorWithRed:0.05 green:0.20 blue:0.14 alpha:0.55]];
         [UITableViewCell appearance].backgroundColor = card;
         for (UITableViewCell *cell in tableView.visibleCells) {

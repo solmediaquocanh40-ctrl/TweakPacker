@@ -134,7 +134,7 @@ static inline NSArray *TPVaultScanDirectories(NSString *defaultDirectory) {
 // Nền ứng dụng tuỳ biến: màu theo hệ thống / đen / 5 màu / ảnh tự chọn.
 @interface TPTheme : NSObject
 
-// 0 hệ thống, 1 đen tuyền, 2 ngọc lục bảo, 3 xanh dương, 4 tím, 5 cam, 6 hồng, 7 ảnh tuỳ chọn.
+// 0 hệ thống, 1 đen tuyền, 2 ngọc lục bảo, 3 xanh dương, 4 tím, 5 cam, 6 hồng, 7 ảnh tuỳ chọn, 8 sáng mint.
 + (NSInteger)currentMode;
 + (void)setMode:(NSInteger)mode;
 + (NSArray<NSString *> *)modeNames;

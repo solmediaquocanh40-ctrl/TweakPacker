@@ -1,6 +1,6 @@
 Package: com.anhdang.tweakpacker
 Name: TweakPacker
-Version: 1.2.14
+Version: 1.2.15
 Architecture: iphoneos-arm
 Description: Sao lưu và khôi phục tweak đã cài trên máy jailbreak. Chọn một hoặc nhiều tweak để đóng gói thành file .deb kèm file setting (prefs) và dữ liệu của tweak, lưu dạng thư mục hoặc một file nén .zip (có thể đặt mật khẩu), chia sẻ trực tiếp từ app. Chuyển đổi gói giữa rootless, roothide và rootful khi backup hoặc restore. Kiểm tra file .deb và file nén backup: chấm điểm sẵn sàng theo màu xanh/vàng/đỏ, liệt kê rõ file thiếu, file thừa và file lệch dung lượng/mã kiểm tra kèm tên và đường dẫn. Khôi phục ngay trong app: cài gói kèm script cài đặt, khôi phục setting đúng vị trí, có bản chụp dự phòng để quay lui. Kho backup và Kho restore quản lý các đợt sao lưu: tick chọn, lọc theo dạng máy, xoá từng mục/nhiều mục/tất cả. Xuất và nhập danh sách repo Sileo dạng .txt hoặc .zip, kèm danh sách repo vào file nén backup. Báo cáo lỗi ngay trong app: gửi file log kèm thông tin máy để được kiểm tra và sửa lỗi. Tự kiểm tra bản cập nhật mới từ AD Repo và mở Sileo để cập nhật. Hỗ trợ máy rootless, roothide và rootful, giao diện tiếng Việt, vuốt từ mép trái để quay lại.
 Maintainer: Quoc

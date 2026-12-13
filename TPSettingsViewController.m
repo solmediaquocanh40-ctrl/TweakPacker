@@ -22,7 +22,7 @@
     self = [super initWithStyle:UITableViewStyleInsetGrouped];
     if (self) {
         self.navigationItem.title = @"Cài đặt";
-        self.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"Cài đặt" image:nil tag:3];
+        self.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"Cài đặt" image:[UIImage systemImageNamed:@"gearshape"] tag:5];
     }
     return self;
 }
@@ -98,7 +98,7 @@
     } else {
         if (indexPath.row == 0) {
             cell.textLabel.text = @"Phiên bản TweakPacker";
-            cell.detailTextLabel.text = @"1.2.14";
+            cell.detailTextLabel.text = @"1.2.15";
             cell.selectionStyle = UITableViewCellSelectionStyleNone;
         } else if (indexPath.row == 1) {
             cell.textLabel.text = @"Dạng máy hiện tại";
@@ -218,7 +218,7 @@
                        [TPSchemeUtil nameForScheme:[TPSchemeUtil deviceScheme]],
                        [TPHelperClient helperStatusText]];
     [ADLog reportErrorWithPackage:@"com.anhdang.tweakpacker"
-                          version:@"1.2.14"
+                          version:@"1.2.15"
                           logText:logText
                         extraInfo:extra
                fromViewController:self];
@@ -226,7 +226,7 @@
 
 - (void)checkForUpdate {
     [ADLog checkForUpdatePackage:@"com.anhdang.tweakpacker"
-                  currentVersion:@"1.2.14"
+                  currentVersion:@"1.2.15"
                          repoURL:@"https://solmedia13.github.io/ad-repo/"
                            force:YES
                       completion:^(BOOL found, NSString *latestVersion) {

@@ -16,7 +16,7 @@
     self = [super initWithStyle:UITableViewStyleInsetGrouped];
     if (self) {
         self.navigationItem.title = @"Nhật ký";
-        self.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"Nhật ký" image:nil tag:2];
+        self.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"Nhật ký" image:[UIImage systemImageNamed:@"clock.arrow.circlepath"] tag:4];
     }
     return self;
 }

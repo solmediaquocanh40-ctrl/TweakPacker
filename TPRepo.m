@@ -356,7 +356,7 @@
                     stringByTrimmingCharactersInSet:
                     [NSCharacterSet characterSetWithCharactersInString:@" \t|"]];
         }
-        [self addRepoName:name url:url raw:[block stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] into:repos seen:seen];
+        [self addRepoName:name url:url into:repos seen:seen];
     }
     return [repos copy];
 }

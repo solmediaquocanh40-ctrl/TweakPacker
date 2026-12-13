@@ -66,6 +66,12 @@
 }
 - (void)viewDidLoad {
     [super viewDidLoad];
+    Class swiftGlassClass = NSClassFromString(@"TPSwiftGlassView");
+    if (swiftGlassClass) {
+        UIView *header = [[swiftGlassClass alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 92)];
+        header.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+        self.tableView.tableHeaderView = header;
+    }
     self.tableView.estimatedRowHeight = 72;
     self.tableView.rowHeight = UITableViewAutomaticDimension;
     self.navigationItem.rightBarButtonItem =

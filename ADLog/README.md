@@ -16,6 +16,9 @@ Token **không bao giờ** commit vào repo. Luồng đúng:
 
 - Thêm 2 GitHub Actions secret vào repo build: `ADLOG_BOT_TOKEN` và
   `ADLOG_CHAT_ID` (Settings → Secrets and variables → Actions).
+  `ADLOG_CHAT_ID` là **channel id của kênh Telegram riêng** (dạng `-100...`,
+  bot làm admin kênh) — app gửi log vào kênh, bridge nhận qua `channel_post`.
+  Gửi vào chat riêng thì `getUpdates` không thấy tin bot tự gửi.
 - Workflow chạy `python3 ADLog/tools/gen_adlog_secrets.py` trước khi build:
   script sinh `ADLog/ADLogSecrets.h` ngay trong CI, token bị **tách mảnh +
   XOR**, app chỉ ghép lại đúng lúc gửi. File sinh ra đã nằm trong
@@ -49,14 +52,14 @@ lộ, thu hồi/tạo lại bằng BotFather rồi cập nhật secret và build
 
    // Nút Báo cáo lỗi
    [ADLog reportErrorWithPackage:@"com.anhdang.tweakpacker"
-                         version:@"1.2.9"
+                         version:@"1.2.10"
                          logText:logString
                        extraInfo:nil
               fromViewController:self];
 
    // Kiểm tra cập nhật lúc mở app (tự giới hạn 1 lần/ngày)
    [ADLog checkForUpdatePackage:@"com.anhdang.tweakpacker"
-                 currentVersion:@"1.2.9"
+                 currentVersion:@"1.2.10"
                         repoURL:@"https://solmedia13.github.io/ad-repo/"];
    ```
 

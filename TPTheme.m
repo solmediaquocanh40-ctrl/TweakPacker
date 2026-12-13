@@ -213,6 +213,31 @@ static const NSInteger TPEmptyLabelTag = 7701;
 
 @end
 
+
+// Delegate cho vuốt mép trái quay lại (interactive pop): nút quay lại tự chế +
+// hidesBackButton làm gesture mặc định bị chặn, nên phải tự cho phép khi
+// ngăn xếp có hơn 1 màn. Vuốt xoá hàng là vuốt trái trên hàng, không đụng
+// gesture mép trái này.
+@interface TPInteractivePopDelegate : NSObject <UIGestureRecognizerDelegate>
+@end
+@implementation TPInteractivePopDelegate
++ (instancetype)shared {
+    static TPInteractivePopDelegate *shared;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ shared = [[TPInteractivePopDelegate alloc] init]; });
+    return shared;
+}
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer {
+    UIView *view = gestureRecognizer.view;
+    UIResponder *responder = view;
+    while (responder && ![responder isKindOfClass:[UINavigationController class]]) {
+        responder = responder.nextResponder;
+    }
+    UINavigationController *nav = (UINavigationController *)responder;
+    return nav.viewControllers.count > 1;
+}
+@end
+
 @implementation UIViewController (TPBackButton)
 
 - (void)tp_backTapped {
@@ -230,6 +255,7 @@ static const NSInteger TPEmptyLabelTag = 7701;
     UINavigationController *nav = self.navigationController;
     if (!nav) return;
     nav.interactivePopGestureRecognizer.enabled = YES;
+    nav.interactivePopGestureRecognizer.delegate = [TPInteractivePopDelegate shared];
     BOOL pushed = nav.viewControllers.count > 1 && nav.viewControllers.firstObject != self;
     BOOL modalRoot = nav.viewControllers.firstObject == self &&
         (self.presentingViewController != nil || nav.presentingViewController != nil);
